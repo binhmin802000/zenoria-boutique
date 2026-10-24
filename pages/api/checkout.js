@@ -73,7 +73,7 @@ export default async function handler(req, res) {
 
     const { data: productsRows, error: prodErr } = await supabase
       .from("products")
-      .select("id, name, price, promo_price, stock, active")
+      .select("id, name, price, promo_price, stock, active, is_unique")
       .in("id", ids)
       .eq("active", true);
 
@@ -89,7 +89,11 @@ export default async function handler(req, res) {
     for (const it of items) {
       const row = productById.get(Number(it && it.id));
       if (!row) continue; // produit inconnu, desactive ou supprime : ligne ignoree
-      const qty = Math.max(1, Math.min(10, Math.floor(Number(it.qty) || 1))); // meme plafond que le site
+      const requestedQty = Math.floor(Number(it.qty) || 1);
+      if (row.is_unique === true && requestedQty !== 1) {
+        return res.status(400).json({ ok: false, error: `La piece unique « ${row.name} » est limitee a un seul exemplaire.` });
+      }
+      const qty = row.is_unique === true ? 1 : Math.max(1, Math.min(10, requestedQty));
       lines.push({
         product: {
           id: row.id,
@@ -97,6 +101,7 @@ export default async function handler(req, res) {
           price: Number(row.price),
           promoPrice:
             row.promo_price !== null && row.promo_price !== undefined ? Number(row.promo_price) : null,
+          isUnique: row.is_unique === true,
         },
         qty,
       });
@@ -155,7 +160,10 @@ export default async function handler(req, res) {
     // paiement confirme, au lieu d'en creer une nouvelle. Non bloquant : si
     // cette ecriture echoue, le paiement continue normalement (le webhook
     // creera alors la commande complete en filet de securite, comme avant).
+    const hasUniquePieces = lines.some((l) => l.product.isUnique === true);
+    const holdExpiresAt = new Date(Date.now() + (31 * 60 * 1000)).toISOString();
     let pendingOrderId = null;
+    let uniquePiecesReserved = false;
     try {
       const { data: pendingOrder, error: pendingErr } = await supabaseAdmin
         .from("orders")
@@ -174,6 +182,7 @@ export default async function handler(req, res) {
         .single();
       if (pendingErr) {
         console.error("[checkout] échec création commande pending :", pendingErr.message);
+        if (hasUniquePieces) return res.status(503).json({ ok: false, error: "Impossible de reserver cette piece pour le moment. Merci de reessayer." });
       } else {
         pendingOrderId = pendingOrder.id;
         const pendingItems = lines.map((l) => ({
@@ -186,10 +195,28 @@ export default async function handler(req, res) {
         const { error: pendingItemsErr } = await supabaseAdmin.from("order_items").insert(pendingItems);
         if (pendingItemsErr) {
           console.error("[checkout] échec création order_items (pending) :", pendingItemsErr.message);
+          if (hasUniquePieces) return res.status(503).json({ ok: false, error: "Impossible de reserver cette piece pour le moment. Merci de reessayer." });
+        } else if (hasUniquePieces) {
+          const { error: reserveErr } = await supabaseAdmin.rpc("reserve_order_pieces", {
+            p_order_id: pendingOrderId,
+            p_expires_at: holdExpiresAt,
+          });
+          if (reserveErr) {
+            const msg = String(reserveErr.message || "");
+            if (msg.includes("PIECE_UNAVAILABLE")) {
+              return res.status(409).json({ ok: false, error: "Cette piece unique vient d'etre reservee par une autre cliente." });
+            }
+            console.error("[checkout] échec reservation piece unique :", reserveErr.message);
+            return res.status(503).json({ ok: false, error: "Impossible de reserver cette piece pour le moment. Merci de reessayer." });
+          }
+          uniquePiecesReserved = true;
         }
       }
     } catch (e) {
       console.error("[checkout] erreur inattendue (commande pending) :", e && e.message ? e.message : e);
+      if (hasUniquePieces) {
+        return res.status(503).json({ ok: false, error: "Impossible de reserver cette piece pour le moment. Merci de reessayer." });
+      }
     }
 
     // 6) Construit les lignes Stripe (prix en centimes, obligatoire pour Stripe)
@@ -218,6 +245,7 @@ export default async function handler(req, res) {
     const sessionParams = {
       mode: "payment",
       line_items: stripeLineItems,
+
       success_url: `${origin}/?paiement=succes&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/?paiement=annule`,
       shipping_address_collection: { allowed_countries: ["FR"] },
@@ -240,7 +268,9 @@ export default async function handler(req, res) {
     // la volee, pour rester coherent avec les codes promo deja geres cote
     // Zenoria (table promo_codes), plutot que d'utiliser le systeme de
     // Promotion Codes propre a Stripe.
-    if (totals.discount > 0) {
+    let session;
+    try {
+      if (totals.discount > 0) {
       const coupon = await stripe.coupons.create({
         amount_off: Math.round(totals.discount * 100),
         currency: "eur",
@@ -250,7 +280,16 @@ export default async function handler(req, res) {
       sessionParams.discounts = [{ coupon: coupon.id }];
     }
 
-    const session = await stripe.checkout.sessions.create(sessionParams);
+    let session;
+    try {
+      session = await stripe.checkout.sessions.create(sessionParams);
+    } catch (stripeErr) {
+      if (uniquePiecesReserved && pendingOrderId) {
+        const { error: releaseErr } = await supabaseAdmin.rpc("release_order_pieces", { p_order_id: pendingOrderId, p_reason: "payment_failed" });
+        if (releaseErr) console.error("[checkout] échec liberation apres erreur Stripe :", releaseErr.message);
+      }
+      throw stripeErr;
+    }
 
     if (pendingOrderId) {
       const { error: linkErr } = await supabaseAdmin
@@ -259,6 +298,14 @@ export default async function handler(req, res) {
         .eq("id", pendingOrderId);
       if (linkErr) {
         console.error("[checkout] échec liaison stripe_session_id :", linkErr.message);
+        if (hasUniquePieces) {
+          try { await stripe.checkout.sessions.expire(session.id); } catch (expireErr) { console.error("[checkout] échec expiration session Stripe :", expireErr && expireErr.message ? expireErr.message : expireErr); }
+          if (uniquePiecesReserved) {
+            const { error: releaseErr } = await supabaseAdmin.rpc("release_order_pieces", { p_order_id: pendingOrderId, p_reason: "payment_failed" });
+            if (releaseErr) console.error("[checkout] échec liberation apres liaison Stripe :", releaseErr.message);
+          }
+          return res.status(503).json({ ok: false, error: "Impossible de finaliser la reservation pour le moment. Merci de reessayer." });
+        }
       }
     }
 

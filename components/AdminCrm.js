@@ -6,6 +6,7 @@ import { parseBankTransfer, BANK_TRANSFER_KEY, DEFAULT_BANK_TRANSFER, autoCancel
 // ZENORIA_ORDERS_5B5_V1 : imports regroupés en tête de fichier
 import { orderStatusInfo, formatOrderPrice, formatOrderReference } from "@/lib/orderDisplay"; // ZENORIA_ACCOUNT_STEP13_V1
 import { parisDay, parisDayDiff, addDaysToParisDay } from "@/lib/dates"; // ZENORIA_ORDER_DATES_V1
+import { isRefundable, validateRefundForm, refundErrorMessage } from "@/lib/refundActions"; // ZENORIA_ADMIN_REFUND_V1
 // ZENORIA_FLAGGED_5E_V1 : signalement des comptes à 3 annulations par la cliente sur 30 jours
 import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
@@ -610,6 +611,77 @@ function TransferPanel({ order, history, onDone, graceDays }) {
   );
 }
 
+// ZENORIA_ADMIN_REFUND_V1 : enregistrer un remboursement DEJA EFFECTUE (dans Stripe ou par virement).
+// Appelle admin_refund_order (controles is_admin, statut, date, montant, motif) ; aucun appel a Stripe.
+// Remboursement total uniquement. La remise en vente de la piece se fait ensuite depuis la fiche du bijou.
+function RefundPanel({ order, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [date, setDate] = useState("");
+  const [reason, setReason] = useState("");
+  useEffect(() => {
+    setError("");
+  }, [open, date, reason]);
+  if (order.status === "refunded") {
+    return (
+      <div data-testid="refund-done-note" className="mb-4 rounded-xl bg-white border border-[#eee2e5] px-4 py-3 text-[13px] text-[#54434c]">
+        <span className="font-medium text-[#412f3b]">Commande remboursée</span>
+        {order.refunded_amount != null && <> : {formatOrderPrice(order.refunded_amount)}</>}
+        {order.refunded_at && <> le {formatDateOnly(order.refunded_at)}</>}.
+        {order.refund_reason && <span className="block text-[12px] mt-1">Motif : {order.refund_reason}</span>}
+        <span className="block text-[11px] text-[#8b737e] mt-1">Pour remettre une pièce unique en vente, ouvrez sa fiche dans Produits.</span>
+      </div>
+    );
+  }
+  if (!isRefundable(order)) return null;
+  const minDay = parisDay(order.created_at);
+  const today = parisDay(new Date());
+  const start = () => {
+    setDate(today);
+    setReason("");
+    setError("");
+    setOpen(true);
+  };
+  const submit = async () => {
+    const invalid = validateRefundForm({ date, minDay, today, reason });
+    if (invalid) { setError(invalid); return; }
+    setBusy(true);
+    try {
+      const res = await supabase.rpc("admin_refund_order", { p_order_id: order.id, p_amount: Number(order.total), p_date: date, p_reason: reason.trim() });
+      if (res && res.error) throw res.error;
+      setBusy(false);
+      setOpen(false);
+      onDone("Remboursement enregistré : la commande est marquée « Remboursée ». Vous pouvez remettre la pièce en vente depuis sa fiche.");
+    } catch (e) {
+      setBusy(false);
+      setError(refundErrorMessage(e));
+    }
+  };
+  const field = "rounded-full border border-[#eadfe4] bg-white px-3 h-9 text-[13px] outline-none focus:border-[#8f6075]";
+  const secondary = "rounded-full border border-[#8f6075] text-[#8f6075] hover:bg-[#f5edf1] text-xs font-medium px-4 h-9 transition disabled:opacity-50 disabled:cursor-not-allowed";
+  return (
+    <div data-testid="refund-panel" className="mb-4 rounded-xl bg-white border border-[#eee2e5] px-4 py-3.5">
+      <div className="text-xs font-medium text-[#8b737e] mb-2">Remboursement</div>
+      {!open ? (
+        <button type="button" onClick={start} data-testid="refund-open" className="rounded-full border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium px-4 h-9 transition">Enregistrer un remboursement</button>
+      ) : (
+        <div data-testid="refund-form" className="rounded-xl bg-[#faf6f8] border border-[#eee2e5] px-3 py-3 space-y-2.5">
+          <p className="rounded-lg bg-amber-50 text-amber-800 text-[12px] px-3 py-2">Le remboursement doit déjà avoir été effectué dans Stripe ou par virement. Cette action ne rembourse rien automatiquement.</p>
+          <p className="text-[13px] text-[#54434c]">Montant remboursé (total de la commande) : <strong data-testid="refund-amount">{formatOrderPrice(order.total)}</strong></p>
+          <label className="text-[12px] text-[#54434c]">Date du remboursement<br /><input type="date" value={date} min={minDay} max={today} onChange={(e) => setDate(e.target.value)} data-testid="refund-date" className={field} /></label>
+          <label className="block text-[12px] text-[#54434c]">Motif (obligatoire, non visible par la cliente)<br /><textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2} data-testid="refund-reason" className="mt-1 w-full rounded-xl border border-[#eadfe4] bg-white px-3 py-2 text-[13px] outline-none focus:border-[#8f6075]" /></label>
+          <p className="text-[11px] text-[#8b737e]">La commande passe en « Remboursée ». Cette action ne peut pas être annulée.</p>
+          {error && <div role="alert" data-testid="refund-error" className="rounded-xl bg-red-50 text-red-600 px-3 py-2 text-xs">{error}</div>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} onClick={submit} data-testid="refund-submit" className="rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-medium px-4 h-9 transition disabled:opacity-50">{busy ? "Enregistrement…" : "Confirmer le remboursement"}</button>
+            <button type="button" disabled={busy} onClick={() => setOpen(false)} data-testid="refund-back" className={secondary}>Retour</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 // Petite vignette d'un article de commande : reprend la meme logique que
 // CartThumb (pages/index.js) -- photo si disponible, degrade couleur/pierre
 // sinon, cadre neutre si le produit a ete supprime depuis (product_id est
@@ -1302,6 +1374,7 @@ export function AdminOrders() {
                         </div>
                       )}
                       <TransferPanel order={o} history={statusHistoryByOrder[o.id]} graceDays={graceDays} onDone={(msg) => { setAdminNotice(msg); load(); }} />
+                      <RefundPanel order={o} onDone={(msg) => { setAdminNotice(msg); load(); }} /> {/* ZENORIA_ADMIN_REFUND_V1 */}
                       {/* ShippingPanel : transporteur, numéro de suivi, actions d'expédition */}
                       {/* ZENORIA_ORDER_JOURNAL_V1 : le bloc Expédition n'a pas de sens sur une commande annulée */}
                       {o.status !== "cancelled" && (

@@ -326,6 +326,7 @@ export default function ZenoriaShop() {
   // --- Authentification (Supabase) ---
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState("login");
+  const [authModalNotice, setAuthModalNotice] = useState(""); // ZENORIA_LIEN_EXPIRE_V1
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -339,6 +340,20 @@ export default function ZenoriaShop() {
       setAuthModalOpen(true);
       window.history.replaceState(null, "", window.location.pathname + window.location.hash);
     }
+  }, []);
+  // ZENORIA_LIEN_EXPIRE_V1 : lien d'e-mail expire ou deja utilise -> fenetre "Mot de passe oublie" avec un message
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const read = (s) => new URLSearchParams((s || "").replace(/^[#?]/, ""));
+    const fromHash = read(window.location.hash);
+    const fromSearch = read(window.location.search);
+    const code = fromHash.get("error_code") || fromSearch.get("error_code") || "";
+    const desc = fromHash.get("error_description") || fromSearch.get("error_description");
+    if (!code && desc == null) return;
+    setAuthModalNotice(code === "otp_expired" ? "Ce lien a expiré ou a déjà été utilisé. Saisissez votre adresse e-mail pour en recevoir un nouveau." : "Ce lien n'est plus valide.");
+    setAuthModalMode("reset");
+    setAuthModalOpen(true);
+    window.history.replaceState(null, "", window.location.pathname);
   }, []);
   // ZENORIA_ACCOUNT_STEP11_V1 : connexion réussie après une demande venant de /compte -> retour à l'espace cliente (10 min max)
   useEffect(() => {
@@ -1997,7 +2012,7 @@ export default function ZenoriaShop() {
         contactSettings={contactSettings}
       />
       {/* AUTHENTIFICATION */}
-      <AuthModal open={authModalOpen} onClose={() => { setAuthModalOpen(false); setAuthModalMode("login"); }} initialMode={authModalMode} />
+      <AuthModal open={authModalOpen} onClose={() => { setAuthModalOpen(false); setAuthModalMode("login"); setAuthModalNotice(""); }} initialMode={authModalMode} initialError={authModalNotice} />
       {/* DECONNEXION : garder ou vider le panier ? */}
       {logoutAsk && (
         <div className="fixed inset-0 z-[70] grid place-items-center bg-black/40 px-4" role="dialog" aria-modal="true" aria-labelledby="logout-cart-title" data-testid="logout-cart-dialog">

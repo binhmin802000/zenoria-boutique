@@ -14,7 +14,7 @@ import AdminFamilies, { useFamilies, FamilyBadge } from "@/components/AdminFamil
 import AdminBanners from "@/components/AdminBanners";
 import { isoToParisLocal } from "@/lib/parisTime";
 import { formatOrderReference } from "@/lib/orderDisplay"; // ZENORIA_PIECE_UNIQUE_STEP3_V1
-import { parsePieceLockError, pieceLockMessage, pieceStateFor, pieceBadgeLabel, relistErrorMessage } from "@/lib/pieceLock";
+import { parsePieceLockError, pieceLockMessage, pieceStateFor, pieceBadgeLabel, relistErrorMessage, pieceNeedsRelist, relistFilterMatches, RELIST_LABEL } from "@/lib/pieceLock"; // ZENORIA_ADMIN_RELIST_SIGNAL_V1
 import { legacyFamilyText, validateDominantColors, cleanDominantColors, DOMINANT_MAX, DOMINANT_NAME_MAX } from "@/lib/families";
 import { promoCodeStatus, validatePromoDates, formatParis } from "@/lib/banners";
 import { CrmAccounts, AdminOrders } from "@/components/AdminCrm";
@@ -280,7 +280,7 @@ export default function AdminPage() {
   const [pieceHolds, setPieceHolds] = useState([]);
   const [holdOrders, setHoldOrders] = useState({});
   const [uniqueWarning, setUniqueWarning] = useState(null);
-  const visibleProducts = stockFilter ? products.filter((p) => stockFilterMatches(stockFilter, p, pieceHolds)) : products; // ZENORIA_HOME_5D2_V1
+  const visibleProducts = stockFilter === "relist" ? products.filter((p) => relistFilterMatches(p, pieceHolds, holdOrders)) : stockFilter ? products.filter((p) => stockFilterMatches(stockFilter, p, pieceHolds)) : products; // ZENORIA_HOME_5D2_V1 · ZENORIA_ADMIN_RELIST_SIGNAL_V1
 
   // Upload de médias (photos / vidéo)
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -472,6 +472,10 @@ export default function AdminPage() {
       loadPromoCodes();
     }
   }, [isAdmin]);
+  // ZENORIA_ADMIN_RELIST_SIGNAL_V1 : un remboursement enregistre dans CRM > Commandes doit etre visible des l'ouverture de l'onglet Bijoux
+  useEffect(() => {
+    if (isAdmin && tab === "collections") loadPieceHolds();
+  }, [isAdmin, tab]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1114,17 +1118,20 @@ export default function AdminPage() {
               const count = (k) => products.filter((p) => stockFilterMatches(k, p, pieceHolds)).length;
               const uniqueStates = products.filter((p) => stockFilterMatches("unique", p, pieceHolds)).map((p) => pieceStateFor(p.id, pieceHolds).state);
               const toggle = (k) => setStockFilter(stockFilter === k ? "" : k);
+              const relistCount = products.filter((p) => relistFilterMatches(p, pieceHolds, holdOrders)).length; // ZENORIA_ADMIN_RELIST_SIGNAL_V1
+              const showRelist = !productsLoading && (relistCount > 0 || stockFilter === "relist");
               const v = (n) => (productsLoading ? "—" : n);
               return (
                 <>
                   <StatCards
                     testId="products-cards"
-                    className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-2"
+                    className={"grid grid-cols-2 gap-3 mb-2 " + (showRelist ? "lg:grid-cols-5" : "lg:grid-cols-4")}
                     cards={[
                       { key: "out", value: v(count("out")), label: "Bijoux épuisés", sub: "visibles sur le site, stock à 0", tone: !productsLoading && count("out") > 0 ? "red" : "", onClick: () => toggle("out"), active: stockFilter === "out" },
                       { key: "last", value: v(count("last")), label: "Dernier exemplaire", sub: "stock à 1", onClick: () => toggle("last"), active: stockFilter === "last" },
                       { key: "reserved", value: v(count("reserved")), label: "Pièces uniques réservées", sub: "en cours de commande", onClick: () => toggle("reserved"), active: stockFilter === "reserved" },
                       { key: "unique", value: v(uniqueStates.filter((s) => s === "available").length + " / " + uniqueStates.filter((s) => s === "sold").length), label: "Pièces uniques (disponibles / vendues)", sub: "bijoux en ligne", onClick: () => toggle("unique"), active: stockFilter === "unique" },
+                        ...(showRelist ? [{ key: "relist", value: v(relistCount), label: RELIST_LABEL, sub: "pièce vendue, commande remboursée", onClick: () => toggle("relist"), active: stockFilter === "relist" }] : []),
                     ]}
                   />
                   <p className="text-[11px] leading-4 text-[#8b737e] mb-5">Seuls les bijoux visibles sur le site sont comptés. Un clic sur une carte filtre la liste ; un second clic retire le filtre.</p>
@@ -1135,7 +1142,7 @@ export default function AdminPage() {
             {stockFilter && !productsLoading && (
               <div data-testid="stock-filter-banner" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-[#f5edf1] px-4 py-2.5 text-[13px] text-[#54434c]">
                 <span>
-                  Filtre : <b>{STOCK_FILTER_LABELS[stockFilter] || stockFilter}</b> · {visibleProducts.length} collection{visibleProducts.length > 1 ? "s" : ""}
+                  Filtre : <b>{(stockFilter === "relist" ? RELIST_LABEL : STOCK_FILTER_LABELS[stockFilter]) || stockFilter}</b> · {visibleProducts.length} collection{visibleProducts.length > 1 ? "s" : ""}
                   {visibleProducts.length === 0 && " : aucune collection ne correspond."}
                 </span>
                 <button type="button" onClick={() => setStockFilter("")} data-testid="stock-filter-clear" className="text-[#8f6075] underline">
@@ -1176,10 +1183,12 @@ export default function AdminPage() {
                               <div className="font-medium">{p.name}</div>
                               <div className="text-xs text-[#8b737e]">{p.collection}</div>
                               {p.is_unique === true && (() => {
-                                const st = pieceStateFor(p.id, pieceHolds).state;
+                                const stInfo = pieceStateFor(p.id, pieceHolds);
+                                  const st = stInfo.state;
+                                  const needsRelist = pieceNeedsRelist(stInfo, holdOrders[stInfo.orderId]); // ZENORIA_ADMIN_RELIST_SIGNAL_V1
                                 return (
-                                  <span className={"inline-block mt-1 rounded-full px-2 py-0.5 text-[10px] " + (st === "sold" ? "bg-[#eeeaec] text-[#6b5f66]" : st === "reserved" ? "bg-amber-50 text-amber-800" : "bg-[#f7efdf] text-[#8a6116]")} data-testid="unique-badge">
-                                    {pieceBadgeLabel(st)}{stockFilter === "reserved" && st === "reserved" ? " · " + formatOrderReference(holdOrders[pieceStateFor(p.id, pieceHolds).orderId] || { id: pieceStateFor(p.id, pieceHolds).orderId }) : ""}
+                                  <span className={"inline-block mt-1 rounded-full px-2 py-0.5 text-[10px] " + (needsRelist ? "bg-[#8f6075] text-white" : st === "sold" ? "bg-[#eeeaec] text-[#6b5f66]" : st === "reserved" ? "bg-amber-50 text-amber-800" : "bg-[#f7efdf] text-[#8a6116]")} data-testid="unique-badge">
+                                    {needsRelist ? RELIST_LABEL : pieceBadgeLabel(st)}{stockFilter === "reserved" && st === "reserved" ? " · " + formatOrderReference(holdOrders[pieceStateFor(p.id, pieceHolds).orderId] || { id: pieceStateFor(p.id, pieceHolds).orderId }) : ""}
                                   </span>
                                 );
                               })()}
@@ -1468,12 +1477,13 @@ export default function AdminPage() {
                   if (info.state === "available") return null;
                   const order = holdOrders[info.orderId] || { id: info.orderId };
                   const ref = formatOrderReference(order);
-                  const canRelist = info.state === "sold" && order.status === "refunded";
+                  const canRelist = pieceNeedsRelist(info, order); // ZENORIA_ADMIN_RELIST_SIGNAL_V1
                   return (
-                    <div className="sm:col-span-2 rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-xs leading-5" data-testid="piece-state-box">
+                    <div className={"sm:col-span-2 rounded-xl px-4 py-3 text-xs leading-5 " + (canRelist ? "bg-[#f5edf1] text-[#412f3b] ring-1 ring-[#8f6075]" : "bg-amber-50 text-amber-900")} data-testid="piece-state-box">
+                        {canRelist && <div data-testid="relist-title" className="font-semibold text-[#8f6075] mb-1">Commande remboursée : cette pièce peut être remise en vente.</div>}
                       {info.state === "reserved"
                         ? "Cette pièce est réservée par la commande " + ref + ". Annulez ou confirmez d'abord cette commande."
-                        : "Cette pièce est vendue (commande " + ref + ")." + (canRelist ? " La commande est remboursée : vous pouvez remettre la pièce en vente." : " Pour la remettre en vente, marquez d'abord la commande comme remboursée.")}
+                        : "Cette pièce est vendue (commande " + ref + ")." + (canRelist ? "" : " Pour la remettre en vente, marquez d'abord la commande comme remboursée.")}
                       {canRelist && (
                         <div className="mt-2">
                           <button type="button" onClick={() => relistPiece(info.orderId)} className="rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white px-4 h-8 text-xs">Remettre en vente</button>

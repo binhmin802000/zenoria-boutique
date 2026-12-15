@@ -26,6 +26,7 @@ export default function AuthModal({ open, onClose, initialMode = "login" }) {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
+  const [updateDone, setUpdateDone] = useState(false); // ZENORIA_RECUP_FENETRE_V1
 
   const resetFields = () => {
     setEmail("");
@@ -34,6 +35,7 @@ export default function AuthModal({ open, onClose, initialMode = "login" }) {
     setError("");
     setInfo("");
     setShowPassword(false);
+    setUpdateDone(false); // ZENORIA_RECUP_FENETRE_V1
   };
 
   useEffect(() => {
@@ -116,7 +118,10 @@ export default function AuthModal({ open, onClose, initialMode = "login" }) {
     if (err) {
       setError(translateError(err.message));
     } else {
-      setInfo("Mot de passe mis à jour avec succès.");
+      setPassword(""); // ZENORIA_RECUP_FENETRE_V1
+      setConfirmPassword("");
+      setUpdateDone(true);
+      setInfo("Votre mot de passe a été modifié. Vous êtes connectée.");
     }
   };
 
@@ -290,7 +295,19 @@ export default function AuthModal({ open, onClose, initialMode = "login" }) {
                 </p>
               </form>
             )}
-            {mode === "update" && (
+            {mode === "update" && updateDone && ( /* ZENORIA_RECUP_FENETRE_V1 */
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={handleClose}
+              data-testid="recovery-continue"
+              className="w-full rounded-full bg-[#8f6075] text-white py-3 hover:opacity-90"
+            >
+              Continuer
+            </button>
+          </div>
+        )}
+        {mode === "update" && !updateDone && (
               <form onSubmit={handleUpdatePassword} className="space-y-4">
                 <p className="text-sm text-[#70656a]">
                   Choisissez un nouveau mot de passe pour votre compte Zenoria.

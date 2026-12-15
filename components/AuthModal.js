@@ -17,7 +17,7 @@ function translateError(message) {
   return "Une erreur est survenue. Merci de réessayer.";
 }
 
-export default function AuthModal({ open, onClose, initialMode = "login" }) {
+export default function AuthModal({ open, onClose, initialMode = "login", initialError = "" }) { // ZENORIA_LIEN_EXPIRE_V1
   const [mode, setMode] = useState(initialMode); // "login" | "signup" | "reset" | "update"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -41,8 +41,9 @@ export default function AuthModal({ open, onClose, initialMode = "login" }) {
   useEffect(() => {
     if (open) {
       setMode(initialMode);
+      if (initialError) setError(initialError); // ZENORIA_LIEN_EXPIRE_V1
     }
-  }, [open, initialMode]);
+  }, [open, initialMode, initialError]);
 
   const switchMode = (next) => {
     setMode(next);

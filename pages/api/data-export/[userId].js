@@ -39,7 +39,7 @@ export default async function handler(req, res) {
   });
 
   try {
-    const { data: userData, error: userErr } = await supabase.auth.getUser();
+    const { data: userData, error: userErr } = await supabase.auth.getUser(token); // ZENORIA_RGPD_GETUSER_V1
     if (userErr || !userData || !userData.user) {
       return res.status(401).json({ ok: false, error: "session invalide" });
     }

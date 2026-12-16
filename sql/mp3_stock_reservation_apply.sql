@@ -5,6 +5,12 @@ DO $$ BEGIN
  IF (SELECT value FROM public.site_settings WHERE key='production_mode') IS DISTINCT FROM '{"enabled":false}'::jsonb OR (SELECT value FROM public.site_settings WHERE key='payment_methods') IS DISTINCT FROM '{"stripe_enabled":false,"transfer_enabled":false}'::jsonb THEN RAISE EXCEPTION 'MP3_PAYMENTS_NOT_SUSPENDED'; END IF;
  IF EXISTS(SELECT 1 FROM public.orders WHERE status IN ('pending','pending_transfer') OR is_test IS DISTINCT FROM true) OR EXISTS(SELECT 1 FROM public.product_holds WHERE status='active') OR EXISTS(SELECT 1 FROM public.stock_holds WHERE status='active') THEN RAISE EXCEPTION 'MP3_UNSAFE_STATE'; END IF;
 END $$;
+DO $$ BEGIN IF to_regnamespace('mp3_reservation_backup') IS NOT NULL THEN RAISE EXCEPTION 'MP3_2_ALREADY_INSTALLED'; END IF; END $$;
+CREATE SCHEMA mp3_reservation_backup;
+REVOKE ALL ON SCHEMA mp3_reservation_backup FROM PUBLIC, anon, authenticated, service_role;
+CREATE TABLE mp3_reservation_backup.definitions AS SELECT oid::regprocedure::text AS signature, oid AS function_oid, pg_get_functiondef(oid) AS original, NULL::text AS installed
+ FROM pg_proc WHERE oid IN ('public.hold_order_pieces_internal(bigint,timestamp with time zone)'::regprocedure,'public.hold_order_stock_internal(bigint,timestamp with time zone)'::regprocedure,'public.reserve_order_items(bigint,timestamp with time zone)'::regprocedure);
+REVOKE ALL ON TABLE mp3_reservation_backup.definitions FROM PUBLIC, anon, authenticated, service_role;
 CREATE OR REPLACE FUNCTION public.hold_order_pieces_internal(p_order_id bigint, p_expires_at timestamp with time zone) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $function$
 declare v_status text; v_method text; r record; v_failed bigint[] := '{}'; v_count integer := 0;
 begin
@@ -72,4 +78,5 @@ begin
  return jsonb_build_object('pieces_held',v_pieces,'stock_held',v_stock);
 end;
 $function$;
+UPDATE mp3_reservation_backup.definitions SET installed=pg_get_functiondef(function_oid);
 COMMIT;

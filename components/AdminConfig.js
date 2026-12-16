@@ -12,7 +12,7 @@ import { useConfigToggle } from "@/lib/configToggle";
 import SensitiveSwitch from "@/components/SensitiveSwitch"; // ZENORIA_CONFIG_C3B_V1
 import { setVatEnabled } from "@/lib/billingActions"; // ZENORIA_CONFIG_C3C_V1
 import { setPaymentMethod, TransferNotReadyError } from "@/lib/paymentActions";
-import { parsePaymentMethods, parseBankTransfer } from "@/lib/paymentSettings";
+
 
 const TONES = { ok: "text-emerald-700", warn: "text-amber-800", crit: "text-red-600 font-medium" };
 
@@ -150,8 +150,8 @@ export default function AdminConfig({ onGo, maintenance }) {
       return;
     }
     if (id === "stripe" || id === "transfer") {
-      const currentMethods = parsePaymentMethods(cfg.rows.payment_methods ? cfg.rows.payment_methods.value : null);
-      const savedBank = parseBankTransfer(cfg.rows.bank_transfer ? cfg.rows.bank_transfer.value : null);
+      const currentMethods = null;
+      const savedBank = null;
       const field = id === "stripe" ? "stripe_enabled" : "transfer_enabled";
       try {
         await setPaymentMethod(currentMethods, savedBank, field, next);

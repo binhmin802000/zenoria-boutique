@@ -75,6 +75,8 @@ function Switch({ checked, onChange, disabled, label, testid }) {
 export default function AdminPaymentMethods() {
   const [methodsRow, setMethodsRow] = useState(null);
   const [bankRow, setBankRow] = useState(null);
+  const [mode, setMode] = useState(null);
+  const [testBank, setTestBank] = useState(null);
   const [draft, setDraft] = useState({ ...DEFAULT_BANK_TRANSFER });
   const [pendingTransfers, setPendingTransfers] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -90,7 +92,7 @@ export default function AdminPaymentMethods() {
       const res = await supabase
         .from(SITE_SETTINGS_TABLE)
         .select("*")
-        .in("key", [PAYMENT_METHODS_KEY, BANK_TRANSFER_KEY]);
+        .in("key", [PAYMENT_METHODS_KEY, BANK_TRANSFER_KEY, "production_mode", "bank_transfer_test"]);
       if (res.error) {
         setLoadError(friendlyError(res.error));
       } else {
@@ -99,6 +101,8 @@ export default function AdminPaymentMethods() {
         const b = list.find((r) => r.key === BANK_TRANSFER_KEY) || null;
         setMethodsRow(m);
         setBankRow(b);
+        setMode(list.find(r => r.key === "production_mode")?.value?.enabled);
+        setTestBank(list.find(r => r.key === "bank_transfer_test")?.value);
         if (resetDraft) {
           const parsed = parseBankTransfer(b ? b.value : null);
           setDraft({ ...parsed, iban: formatIban(parsed.iban) });
@@ -110,7 +114,7 @@ export default function AdminPaymentMethods() {
     // Nombre de commandes en attente de virement (sert à l'avertissement « changement d'IBAN »).
     // Non bloquant : si la lecture échoue, on n'affiche simplement pas l'avertissement.
     try {
-      const cnt = await supabase.from("orders").select("id", { count: "exact", head: true }).eq("status", "pending_transfer");
+      const cnt = await supabase.from("orders").select("id", { count: "exact", head: true }).eq("status", "pending_transfer").eq("is_test", false);
       setPendingTransfers(!cnt.error && typeof cnt.count === "number" ? cnt.count : 0);
     } catch (err) {
       setPendingTransfers(0);
@@ -142,7 +146,9 @@ export default function AdminPaymentMethods() {
   const ibanChanged = normalizeIban(draft.iban) !== savedBank.iban;
 
   const noneActive = !loading && !loadError && !savedMethods.stripe_enabled && !savedMethods.transfer_enabled;
-  const transferNeedsData = savedMethods.transfer_enabled && !isTransferReady(savedBank);
+  const testReady = testBank?.beneficiary === "ZENORIA TEST" && testBank?.iban === "TEST-NON-UTILISABLE" && testBank?.bic === "";
+  const ready = mode === false ? testReady : mode === true && isTransferReady(savedBank);
+  const transferNeedsData = savedMethods.transfer_enabled && !ready;
   const missing = bankMissingFields(savedBank);
 
   const setField = (key, value) => {
@@ -154,10 +160,6 @@ export default function AdminPaymentMethods() {
   const setMethod = async (field, next) => {
     if (disabled) return;
     setError("");
-    if (field === "transfer_enabled" && next && !isTransferReady(savedBank)) {
-      setError("Pour activer le virement, renseignez puis enregistrez d'abord le bénéficiaire et un IBAN valide.");
-      return;
-    }
     setBusy(true);
     try {
       await setPaymentMethod(savedMethods, savedBank, field, next); // ZENORIA_CONFIG_C3B_V1 : fonction partagée avec l'onglet Configuration
@@ -191,7 +193,7 @@ export default function AdminPaymentMethods() {
       setError("Le délai de grâce doit être un nombre entier de jours, entre " + GRACE_MIN + " et " + GRACE_MAX + ".");
       return;
     }
-    if (savedMethods.transfer_enabled && !isTransferReady(draft)) {
+    if (mode !== false && savedMethods.transfer_enabled && !isTransferReady(draft)) {
       setError("Le virement est activé : désactivez-le d'abord avant de vider le bénéficiaire ou l'IBAN.");
       return;
     }
@@ -289,7 +291,13 @@ export default function AdminPaymentMethods() {
           />
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-4 mt-4">
+        <div data-testid="bank-test-settings" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+            <strong>Coordonnées fictives (lecture seule)</strong>
+            <p>{testReady ? "ZENORIA TEST · TEST-NON-UTILISABLE · BIC non renseigné" : "Configuration fictive indisponible"}</p>
+            <p>Aucun virement réel ne doit être effectué. Mode : {mode === false ? "Test" : mode === true ? "Production" : "Non défini"}.</p>
+          </div>
+          <h3 className="mt-4 font-medium">Coordonnées commerciales et délais communs</h3>
+          <div className="grid sm:grid-cols-2 gap-4 mt-4">
           <div className="sm:col-span-2">
             <label className="text-xs text-[#54434c] font-medium" htmlFor="bt_beneficiary">Bénéficiaire</label>
             <input
@@ -379,12 +387,12 @@ export default function AdminPaymentMethods() {
         )}
         {transferNeedsData && (
           <div className="mt-3 rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-xs leading-5">
-            Le virement est activé mais les coordonnées enregistrées sont incomplètes ({missing.join(", ")}).
+            Le virement est activé mais la configuration du mode actif est incomplète.
           </div>
         )}
-        {!savedMethods.transfer_enabled && !isTransferReady(savedBank) && (
+        {!savedMethods.transfer_enabled && !ready && (
           <div className="mt-3 rounded-xl bg-amber-50 text-amber-900 px-4 py-3 text-xs leading-5">
-            À compléter avant d&apos;activer le virement : bénéficiaire et IBAN valide (le BIC est recommandé).
+            À compléter avant d&apos;activer le virement : configuration bancaire du mode actif.
           </div>
         )}
 

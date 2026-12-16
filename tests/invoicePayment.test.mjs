@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { generateInvoicePdf, paymentMethodLabel, paymentDateText } from "../lib/invoicePdf.js";
 
 const baseInvoice = {
+ is_test: false,
   number: "ZEN-2026-0042",
   issued_at: "2026-11-12T10:00:00Z",
   vat_applicable: false,

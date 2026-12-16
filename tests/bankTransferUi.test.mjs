@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read=n=>readFileSync(new URL('../'+n,import.meta.url),'utf8');
+const admin=read('components/AdminPaymentMethods.js'), client=read('components/TransferInstructions.js'), cfg=read('components/AdminConfig.js'), overview=read('lib/configOverview.js');
+assert.ok(admin.includes('bank-transfer') || admin.includes('bank_transfer_test'));
+assert.ok(admin.includes('Coordonnées fictives (lecture seule)'));
+assert.ok(admin.includes('mode !== false && savedMethods.transfer_enabled'));
+assert.ok(admin.includes('.eq("is_test", false)'));
+assert.ok(client.includes('data.is_test !== false'));
+assert.ok(client.indexOf('data.is_test === true') < client.indexOf('<CopyField label="Bénéficiaire"'));
+assert.ok(cfg.includes('setPaymentMethod(currentMethods, savedBank, field, next)'));
+assert.ok(overview.includes('mode === false ? testReady'));
+console.log('MP7 UI: 8 static checks OK');

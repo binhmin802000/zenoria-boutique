@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const source=await readFile(new URL('../lib/paymentActions.js',import.meta.url),'utf8');
+const mock=`const supabase={rpc:async (...args)=>globalThis.rpc(...args)};`;
+const {setPaymentMethod,TransferNotReadyError}=await import('data:text/javascript;base64,'+Buffer.from(source.replace('import { supabase } from "@/lib/supabase";',mock)).toString('base64'));
+let calls=0;
+globalThis.rpc=async (name,args)=>{calls++;assert.equal(name,'admin_set_payment_method');assert.deepEqual(args,{p_field:'stripe_enabled',p_enabled:true});return {data:{stripe_enabled:true,transfer_enabled:true}};};
+assert.deepEqual(await setPaymentMethod({transfer_enabled:false},null,'stripe_enabled',true),{stripe_enabled:true,transfer_enabled:true});
+await assert.rejects(setPaymentMethod(null,null,'bad',true));
+await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',null));
+assert.equal(calls,1);
+globalThis.rpc=async()=>({error:{message:'TRANSFER_NOT_READY'}});
+await assert.rejects(setPaymentMethod(null,null,'transfer_enabled',true),TransferNotReadyError);
+globalThis.rpc=async()=>({error:new Error('NOT_ALLOWED')});
+await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',false),/NOT_ALLOWED/);
+globalThis.rpc=async()=>({data:null});
+await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',false),/PAYMENT_CONFIG_INVALID/);
+console.log('MP7 paymentActions OK');

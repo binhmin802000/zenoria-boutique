@@ -27,8 +27,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { SITE_SETTINGS_TABLE } from "@/lib/siteSettings";
 import { SHIPPING_KEY, DEFAULT_SHIPPING, parseShippingSetting } from "@/lib/shippingSettings";
 import { computeTotals, effectivePrice } from "@/lib/cartTotals";
-import { BANK_TRANSFER_KEY, parseBankTransfer, isTransferReady } from "@/lib/paymentSettings"; // ZENORIA_STEP3B_V1 : coordonnées bancaires complètes avant toute commande
-import { isTestOrderMode } from "@/lib/testMode"; // ZENORIA_TEST_MODE_V1 : règle unique « commande de test » (carte et virement)
+import { validateTransferCheckout } from "@/lib/bankTransferValidation";
 
 function errorForCode(code) {
   const map = {
@@ -171,19 +170,12 @@ export default async function handler(req, res) {
       unit_price: effectivePrice(l.product).toFixed(2),
     }));
 
-    // ZENORIA_STEP3B_V1 : les coordonnées bancaires doivent être complètes AVANT de créer la commande (et de réserver une pièce).
-    // L'administration bloque déjà l'activation sans IBAN valide ; ce contrôle protège d'un réglage modifié autrement (SQL) ou vidé après coup.
-    let bankReady = false;
-    try {
-      const { data: bankRow, error: bankErr } = await supabaseAdmin.from(SITE_SETTINGS_TABLE).select("value").eq("key", BANK_TRANSFER_KEY).maybeSingle();
-      if (!bankErr && bankRow) bankReady = isTransferReady(parseBankTransfer(bankRow.value));
-    } catch (bankCatchErr) {
-      console.error("[checkout-transfer] lecture des coordonnées bancaires :", bankCatchErr && bankCatchErr.message ? bankCatchErr.message : "erreur");
-    }
-    if (!bankReady) {
-      return res.status(503).json({ ok: false, error: "Le paiement par virement n'est pas disponible pour le moment. Vous pouvez payer par carte." });
-    }
-    const isTest = isTestOrderMode(); // ZENORIA_TEST_MODE_V1 : commande de test tant que la clé Stripe n'est pas en mode réel (comme la carte), et non d'après l'environnement de déploiement
+    // MP7-2c-3: server-side configuration, no banking details in response.
+    const { data: modeRows, error: modeErr } = await supabaseAdmin.from(SITE_SETTINGS_TABLE).select("key, value").in("key", ["production_mode", "payment_methods", "bank_transfer", "bank_transfer_test"]);
+    const cfg = Object.fromEntries((modeRows || []).map(r => [r.key, r.value]));
+    const decision = validateTransferCheckout({mode: cfg.production_mode, paymentMethods: cfg.payment_methods, commercial: cfg.bank_transfer, testBank: cfg.bank_transfer_test, environment: process.env.ZENORIA_ENV, vercelEnv: process.env.VERCEL_ENV, readError: Boolean(modeErr)});
+    if (!decision.ok) return res.status(["METHOD_DISABLED", "ENVIRONMENT_BLOCKED"].includes(decision.code) ? 403 : 503).json({ok:false,error:"Le paiement par virement est momentanément indisponible. Merci de réessayer plus tard ou de nous contacter."});
+    const isTest = decision.isTest;
 
     // 8) Appelle la fonction SQL atomique (service_role, verifie tout en interne :
     //    prix, plafond, reservation des pieces uniques, historique)

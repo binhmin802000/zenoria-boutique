@@ -86,6 +86,15 @@ export default function TransferInstructions({ orderId, contactCfg }) {
 
   const reference = formatOrderReference({ id: data.order_id, created_at: data.created_at });
 
+  if (data.is_test === true) {
+    return <div data-testid="transfer-test-warning" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+      <strong>Commande de test</strong><p>Aucun virement bancaire ne doit être effectué.</p>
+      <p>Commande {reference} · {formatOrderPrice(data.total)}</p>
+      {state === "ok" && data.iban === "TEST-NON-UTILISABLE" && data.beneficiary === "ZENORIA TEST" ? <p>ZENORIA TEST · TEST-NON-UTILISABLE</p> : <p>Coordonnées fictives indisponibles.</p>}
+      <p>Échéance simulée : {formatDueDateTime(data.due_at)}</p>
+    </div>;
+  }
+  if (data.is_test !== false) return <p role="alert">Nature de la commande non vérifiée. Aucun virement ne doit être effectué.</p>;
   if (state === "unavailable") {
     const hasEmail = Boolean(contactCfg && contactCfg.email && contactCfg.email.enabled && contactCfg.email.value);
     const hasWhatsapp = Boolean(contactCfg && contactCfg.whatsapp && contactCfg.whatsapp.enabled && contactCfg.whatsapp.value);

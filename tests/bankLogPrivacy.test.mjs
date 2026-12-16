@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const source=readFileSync(new URL('../lib/configLog.js',import.meta.url),'utf8');
+const stub='const formatGridOrderLogValue=()=>null, formatHeroMobileLogValue=()=>null;';
+const {formatLogValue,describeLogEntry,LOG_KEY_LABELS}=await import('data:text/javascript;base64,'+Buffer.from(stub+'\n'+source.replace(/^import .*$/gm,'')).toString('base64'));
+for(const field of ['iban','bic','beneficiary']) assert.equal(formatLogValue(field,'SECRET'),'Protégé');
+assert.equal(formatLogValue('delay_days',3),'3 jours');
+assert.equal(formatLogValue('grace_days',0),'0 jour');
+assert.equal(formatLogValue('enabled',false),'désactivé');
+assert.equal(formatLogValue('iban',''),'—');
+const e=describeLogEntry({key:'bank_transfer',action:'update',changed_fields:['iban','bic','beneficiary'],old_value:{iban:'SECRET',bic:'SECRET',beneficiary:'SECRET'},new_value:{iban:'OTHER',bic:'OTHER',beneficiary:'OTHER'}});
+assert.equal(e.lines.length,3);assert.ok(e.lines.every(x=>x.endsWith(' : modifié')));assert.ok(!JSON.stringify(e).includes('SECRET'));
+assert.ok(LOG_KEY_LABELS.bank_transfer_test);assert.ok(LOG_KEY_LABELS.production_mode);
+console.log('MP7 BANK LOG UI OK (12 assertions)');

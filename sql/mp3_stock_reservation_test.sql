@@ -1,5 +1,5 @@
 -- Run ONLY on an isolated Zenoria database with MP3-1/2 installed.
--- Uses the first active normal product with a temporary stock of 5 (rolled back).
+-- Borrows an existing product (no live hold) as a normal product with stock 5; rolled back.
 BEGIN;
 SET LOCAL lock_timeout='5s';
 DO $$ DECLARE n text; f oid; BEGIN
@@ -15,10 +15,13 @@ END $$;
 DO $$ DECLARE pid bigint; uid uuid; a bigint; b bigint; q integer; result jsonb; before_qty bigint; BEGIN
  IF (SELECT value FROM public.site_settings WHERE key='production_mode') IS DISTINCT FROM '{"enabled":false}'::jsonb OR (SELECT value FROM public.site_settings WHERE key='payment_methods') IS DISTINCT FROM '{"stripe_enabled":false,"transfer_enabled":false}'::jsonb THEN RAISE EXCEPTION 'MP3_UNSAFE_TEST_MODE'; END IF;
  IF EXISTS(SELECT 1 FROM public.orders WHERE is_test IS DISTINCT FROM true OR status IN ('pending','pending_transfer')) OR EXISTS(SELECT 1 FROM public.stock_holds WHERE status='active') OR EXISTS(SELECT 1 FROM public.product_holds WHERE status='active') THEN RAISE EXCEPTION 'MP3_UNSAFE_TEST_STATE'; END IF;
- SELECT id INTO pid FROM public.products WHERE active IS TRUE AND is_unique IS NOT TRUE ORDER BY id LIMIT 1;
- IF pid IS NULL THEN RAISE EXCEPTION 'MP3_NO_ACTIVE_NORMAL_PRODUCT'; END IF;
- -- Stock de test temporaire : annule par le ROLLBACK final.
- UPDATE public.products SET stock=5 WHERE id=pid;
+ -- Bijou emprunte pour le test (aucune piece reservee ou vendue), tout est annule par le ROLLBACK final.
+ SELECT p.id INTO pid FROM public.products p
+  WHERE NOT EXISTS (SELECT 1 FROM public.product_holds h WHERE h.product_id = p.id AND h.status IN ('active','consumed'))
+    AND NOT EXISTS (SELECT 1 FROM public.stock_holds s WHERE s.product_id = p.id AND s.status = 'active')
+  ORDER BY (p.is_unique IS NOT TRUE AND p.active IS TRUE) DESC, (p.is_unique IS NOT TRUE) DESC, p.id LIMIT 1;
+ IF pid IS NULL THEN RAISE EXCEPTION 'MP3_NO_FREE_PRODUCT'; END IF;
+ UPDATE public.products SET is_unique = false, active = true, stock = 5 WHERE id = pid;
  SELECT id INTO uid FROM auth.users ORDER BY id LIMIT 1;
  IF uid IS NULL THEN RAISE EXCEPTION 'MP3_NO_USER_ACCOUNT'; END IF;
  SELECT stock INTO q FROM public.products WHERE id=pid FOR UPDATE;

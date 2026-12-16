@@ -51,7 +51,7 @@ CREATE POLICY payment_incidents_admin_select ON public.payment_incidents FOR SEL
 
 -- Garde-fou unique, valable pour toutes les fonctions existantes (annulation automatique,
 -- annulation par la cliente ou l'administration, confirmation normale).
-CREATE FUNCTION public.mp3_orders_incident_guard() RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $$
+CREATE FUNCTION public.mp3_orders_incident_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 BEGIN
  IF NEW.status IS DISTINCT FROM OLD.status
     AND EXISTS (SELECT 1 FROM public.payment_incidents WHERE order_id = OLD.id AND status = 'open') THEN

@@ -1,6 +1,7 @@
 
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import Head from "next/head";
+import { readAttempt, prepareAttempt, forgetAttempt, transferIntent } from "@/lib/transferIdempotency";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ShoppingBag, Search, User, Heart, Menu, X, Sparkles, ArrowRight,
@@ -269,6 +270,8 @@ export default function ZenoriaShop() {
   const [cartNotice, setCartNotice] = useState("");
   const [checkoutNotice, setCheckoutNotice] = useState(false);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const transferBusy = useRef(false);
+  const [recoveryNotice, setRecoveryNotice] = useState(null);
   const [checkoutError, setCheckoutError] = useState("");
   const [cgvAccepted, setCgvAccepted] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState(null);
@@ -809,7 +812,32 @@ export default function ZenoriaShop() {
     setCartStep("recap");
   };
   // Virement : la commande est creee cote serveur (/api/checkout-transfer), qui relit les prix en base.
+  const recoverTransferOrder = async () => {
+    if (!user || transferBusy.current) return;
+    transferBusy.current = true;
+    setCheckoutLoading(true);
+    setRecoveryNotice(null);
+    try {
+      const attempt = readAttempt(window.localStorage,user.id);
+      if (!attempt) { setRecoveryNotice({owner:user.id,text:"Aucune tentative enregistrée sur cet appareil."}); return; }
+      const {data,error} = await supabase.auth.getSession();
+      if (error || data?.session?.user?.id !== user.id || !data.session.access_token) throw new Error("Session indisponible");
+      const res = await fetch("/api/checkout-transfer", {
+        method:"POST", headers:{"Content-Type":"application/json",Authorization:`Bearer ${data.session.access_token}`},
+        body:JSON.stringify({action:"recover",idempotencyKey:attempt.key}),
+      });
+      const result = await res.json();
+      if (!res.ok || !result?.ok || (!result.retired && !result.orderId)) throw new Error("Reprise indisponible");
+      forgetAttempt(window.localStorage,user.id,attempt.key);
+      setRecoveryNotice(result.retired
+        ? {owner:user.id,text:"Aucune commande créée pour cette tentative. Vous pouvez confirmer votre panier à nouveau."}
+        : {owner:user.id,text:`Commande #${result.orderId} retrouvée. Votre panier n’a pas été modifié.`,found:true});
+    } catch {
+      setRecoveryNotice({owner:user.id,text:"Impossible de vérifier la tentative. Réessayez avant de passer une nouvelle commande."});
+    } finally { transferBusy.current=false; setCheckoutLoading(false); }
+  };
   const submitTransferOrder = async () => {
+    if (transferBusy.current) return;
     if (!user) {
       setCheckoutError("Un compte est nécessaire pour payer par virement. Connectez-vous ou créez votre compte.");
       return;
@@ -822,22 +850,35 @@ export default function ZenoriaShop() {
       setCheckoutError("Merci de compléter votre adresse de livraison (code postal à 5 chiffres).");
       return;
     }
+    transferBusy.current = true;
     setCheckoutLoading(true);
+    setRecoveryNotice(null);
     try {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       const token = sessionData && sessionData.session ? sessionData.session.access_token : null;
-      if (sessionError || !token) throw new Error("Session indisponible");
+      if (sessionError || !token || sessionData.session.user?.id !== user.id) throw new Error("Session indisponible");
+      const items = cartItems.map(({id,qty})=>({id,qty}));
+      const shipping = {fullName:name,line1,line2:transferShipping.line2.trim()||null,postalCode,city,phone:transferShipping.phone.trim()||null};
+      const prepare = () => prepareAttempt(window.localStorage,user.id,transferIntent(items,promoCode,shipping));
+      const attempt = navigator.locks ? await navigator.locks.request("zenoria-transfer:"+user.id,prepare) : await prepare();
+      if (attempt.changed) {
+        setCheckoutError("Le panier ou l’adresse a changé. Vérifiez d’abord la commande précédente.");
+        return;
+      }
       const res = await fetch("/api/checkout-transfer", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          items: cartItems.map((it) => ({ id: it.id, qty: it.qty })),
-          promoCode: promoCode || null,
-          shipping: { fullName: name, line1, line2: transferShipping.line2.trim() || null, postalCode, city, phone: transferShipping.phone.trim() || null },
+          items, promoCode:promoCode || null, shipping, idempotencyKey:attempt.key,
         }),
       });
       const data = await res.json();
-      if (data && data.ok) {
+      if (res.ok && data?.ok && data.orderId) {
+        forgetAttempt(window.localStorage,user.id,attempt.key);
+        if (data.replayed && data.status !== "pending_transfer") {
+          setRecoveryNotice({owner:user.id,text:`Commande #${data.orderId} retrouvée. Consultez son état dans votre compte.`,found:true});
+          return;
+        }
         clearCart();
         setCartOpen(false);
         setCgvAccepted(false);
@@ -849,9 +890,11 @@ export default function ZenoriaShop() {
         setCheckoutError((data && data.error) || "Impossible d'enregistrer la commande. Merci de réessayer.");
       }
     } catch (e) {
-      setCheckoutError("Impossible de contacter le service. Vérifiez votre connexion et réessayez.");
+      setCheckoutError("Impossible de terminer la demande. Vérifiez votre connexion ou utilisez la reprise de commande.");
+    } finally {
+      transferBusy.current = false;
+      setCheckoutLoading(false);
     }
-    setCheckoutLoading(false);
   };
   const handleCheckout = async () => {
     setCheckoutNotice(false);
@@ -1531,6 +1574,12 @@ export default function ZenoriaShop() {
                   </div>
                 )}
               </div>
+              {user && (
+                <div className="flex-none px-5 py-2 text-xs" data-testid="transfer-recovery">
+                  <button type="button" className="underline" disabled={checkoutLoading} onClick={recoverTransferOrder}>Vérifier ma commande par virement précédente</button>
+                  {recoveryNotice?.owner === user.id && <p role="status">{recoveryNotice.text}{recoveryNotice.found && <> <a className="underline" href="/compte#commandes">Voir mes commandes</a></>}</p>}
+                </div>
+              )}
               {cartLines.length === 0 ? (
                 <div className="flex-1 grid place-items-center p-8 text-center">
                   <div>

@@ -55,6 +55,14 @@ export default function AdminHome({ counters, onGo, onOpenStock }) { // ZENORIA_
       tone: "red",
       onClick: () => goOrders("alert"),
     },
+    { // ZENORIA_MP3_5E
+      key: "incidents",
+      value: o.incidents || 0,
+      label: "Incidents d'encaissement",
+      sub: "virement reçu à encaisser ou à rembourser",
+      tone: "red",
+      onClick: () => goOrders("incident"),
+    },
     {
       key: "waiting",
       value: o.waiting,

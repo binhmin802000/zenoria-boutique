@@ -15,6 +15,8 @@ import AdminBanners from "@/components/AdminBanners";
 import { isoToParisLocal } from "@/lib/parisTime";
 import { formatOrderReference } from "@/lib/orderDisplay"; // ZENORIA_PIECE_UNIQUE_STEP3_V1
 import { parsePieceLockError, pieceLockMessage, pieceStateFor, pieceBadgeLabel, relistErrorMessage, pieceNeedsRelist, relistFilterMatches, RELIST_LABEL } from "@/lib/pieceLock"; // ZENORIA_ADMIN_RELIST_SIGNAL_V1
+import { pendingByProduct, pendingFor, productNeedsRelist, parseRelistQty, stockChanged } from "@/lib/relistPending"; // ZENORIA_MP3_5C_PART2
+import { relistErrorMessage as relistItemsErrorMessage } from "@/lib/relistActions"; // ZENORIA_MP3_5C_PART2
 import { legacyFamilyText, validateDominantColors, cleanDominantColors, DOMINANT_MAX, DOMINANT_NAME_MAX } from "@/lib/families";
 import { promoCodeStatus, validatePromoDates, formatParis } from "@/lib/banners";
 import { CrmAccounts, AdminOrders } from "@/components/AdminCrm";
@@ -280,7 +282,11 @@ export default function AdminPage() {
   const [pieceHolds, setPieceHolds] = useState([]);
   const [holdOrders, setHoldOrders] = useState({});
   const [uniqueWarning, setUniqueWarning] = useState(null);
-  const visibleProducts = stockFilter === "relist" ? products.filter((p) => relistFilterMatches(p, pieceHolds, holdOrders)) : stockFilter ? products.filter((p) => stockFilterMatches(stockFilter, p, pieceHolds)) : products; // ZENORIA_HOME_5D2_V1 · ZENORIA_ADMIN_RELIST_SIGNAL_V1
+  const [relistPending, setRelistPending] = useState(() => new Map()); // ZENORIA_MP3_5C_PART2
+  const [relistQty, setRelistQty] = useState({});
+  const relistBusy = useRef(false);
+  const needsRelistAny = (p) => relistFilterMatches(p, pieceHolds, holdOrders) || (p.is_unique !== true && productNeedsRelist(p, relistPending));
+  const visibleProducts = stockFilter === "relist" ? products.filter((p) => needsRelistAny(p)) : stockFilter ? products.filter((p) => stockFilterMatches(stockFilter, p, pieceHolds)) : products; // ZENORIA_HOME_5D2_V1 · ZENORIA_ADMIN_RELIST_SIGNAL_V1
 
   // Upload de médias (photos / vidéo)
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -404,6 +410,7 @@ export default function AdminPage() {
   // ZENORIA_PIECE_UNIQUE_STEP3_V1 : réservations actives et pièces vendues, avec leur commande (pour la référence ZEN-...)
   // Une panne de lecture n'empêche pas d'afficher la liste : on affiche simplement sans état de réservation.
   const loadPieceHolds = async () => {
+    supabase.rpc("admin_relist_pending").then((res) => setRelistPending(res && !res.error ? pendingByProduct(res.data) : new Map())); // ZENORIA_MP3_5C_PART2 : signal des bijoux normaux
     try {
       const { data: holds, error: holdsErr } = await supabase
         .from("product_holds")
@@ -442,14 +449,22 @@ export default function AdminPage() {
     const order = parsed.orderId ? holdOrders[parsed.orderId] || { id: parsed.orderId } : null;
     return pieceLockMessage(parsed, order ? formatOrderReference(order) : "", action);
   };
-  const relistPiece = async (orderId) => {
-    const { error } = await supabase.rpc("admin_relist_piece", { p_order_id: orderId });
-    if (error) {
-      window.alert(relistErrorMessage(error.message));
-      return;
+  // ZENORIA_MP3_5C_PART2 : remise en vente ciblee (un seul bijou, quantite choisie), apres controle physique confirme.
+  const relistPiece = async (orderId, productId, qty) => {
+    if (relistBusy.current) return;
+    if (!window.confirm("Confirmez-vous avoir contrôlé physiquement ce bijou et qu'il peut être remis en vente ?")) return;
+    relistBusy.current = true;
+    try {
+      const { error } = await supabase.rpc("admin_relist_items", { p_order_id: orderId, p_items: [{ product_id: productId, qty }], p_note: null });
+      if (error) { window.alert(relistItemsErrorMessage(error)); return; }
+      setToast(qty > 1 ? qty + " exemplaires remis en vente." : "Bijou remis en vente.");
+      setRelistQty({});
+      const { data: fresh } = await supabase.from("products").select("stock").eq("id", productId).maybeSingle();
+      if (fresh) setProductForm((f) => (f && f.id === productId ? { ...f, stock: fresh.stock, _stockBaseline: fresh.stock } : f));
+      await loadProducts();
+    } finally {
+      relistBusy.current = false;
     }
-    setToast("Pièce remise en vente.");
-    loadPieceHolds();
   };
   const loadProducts = async () => {
     setProductsLoading(true);
@@ -502,6 +517,7 @@ export default function AdminPage() {
       ...p,
       price: p.price ?? "",
       promo_price: p.promo_price ?? "",
+      _stockBaseline: p.stock, // ZENORIA_MP3_5C_PART2
       photos: Array.isArray(p.photos) ? p.photos : [],
       dominant_colors: Array.isArray(p.dominant_colors) ? p.dominant_colors : [],
     });
@@ -697,7 +713,7 @@ export default function AdminPage() {
       energy: productForm.energy.trim(),
       price: Number(productForm.price),
       promo_price: productForm.promo_price === "" ? null : Number(productForm.promo_price),
-      stock: Number(productForm.stock) || 0,
+      ...(stockChanged(productForm) ? { stock: Number(productForm.stock) || 0 } : {}), // ZENORIA_MP3_5C_PART2 : ne jamais ecraser une remise en vente
       pitch: productForm.pitch,
       dominant_colors: cleanDominantColors(productForm.dominant_colors),
       photos: productForm.photos,
@@ -1035,7 +1051,7 @@ export default function AdminPage() {
                             {t.id === "commandes" && counters.orders.menu > 0 && (
                               <span
                                 data-testid="orders-menu-badge"
-                                className={"min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-medium flex items-center justify-center shrink-0 " + (counters.orders.alert > 0 ? "bg-red-600" : "bg-[#8f6075]")}
+                                className={"min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-medium flex items-center justify-center shrink-0 " + ((counters.orders.alert > 0 || counters.orders.incidents > 0) ? "bg-red-600" /* ZENORIA_MP3_5E */ : "bg-[#8f6075]")}
                                 aria-label={counters.orders.menu + " commande(s) à traiter"}
                               >
                                 {counters.orders.menu}
@@ -1118,7 +1134,7 @@ export default function AdminPage() {
               const count = (k) => products.filter((p) => stockFilterMatches(k, p, pieceHolds)).length;
               const uniqueStates = products.filter((p) => stockFilterMatches("unique", p, pieceHolds)).map((p) => pieceStateFor(p.id, pieceHolds).state);
               const toggle = (k) => setStockFilter(stockFilter === k ? "" : k);
-              const relistCount = products.filter((p) => relistFilterMatches(p, pieceHolds, holdOrders)).length; // ZENORIA_ADMIN_RELIST_SIGNAL_V1
+              const relistCount = products.filter((p) => needsRelistAny(p)).length; // ZENORIA_ADMIN_RELIST_SIGNAL_V1
               const showRelist = !productsLoading && (relistCount > 0 || stockFilter === "relist");
               const v = (n) => (productsLoading ? "—" : n);
               return (
@@ -1131,7 +1147,7 @@ export default function AdminPage() {
                       { key: "last", value: v(count("last")), label: "Dernier exemplaire", sub: "stock à 1", onClick: () => toggle("last"), active: stockFilter === "last" },
                       { key: "reserved", value: v(count("reserved")), label: "Pièces uniques réservées", sub: "en cours de commande", onClick: () => toggle("reserved"), active: stockFilter === "reserved" },
                       { key: "unique", value: v(uniqueStates.filter((s) => s === "available").length + " / " + uniqueStates.filter((s) => s === "sold").length), label: "Pièces uniques (disponibles / vendues)", sub: "bijoux en ligne", onClick: () => toggle("unique"), active: stockFilter === "unique" },
-                        ...(showRelist ? [{ key: "relist", value: v(relistCount), label: RELIST_LABEL, sub: "pièce vendue, commande remboursée", onClick: () => toggle("relist"), active: stockFilter === "relist" }] : []),
+                        ...(showRelist ? [{ key: "relist", value: v(relistCount), label: RELIST_LABEL, sub: "bijou remboursé, à contrôler", onClick: () => toggle("relist"), active: stockFilter === "relist" }] : []),
                     ]}
                   />
                   <p className="text-[11px] leading-4 text-[#8b737e] mb-5">Seuls les bijoux visibles sur le site sont comptés. Un clic sur une carte filtre la liste ; un second clic retire le filtre.</p>
@@ -1208,7 +1224,7 @@ export default function AdminPage() {
                             formatEUR(p.price)
                           )}
                         </td>
-                        <td className="px-4 py-3">{p.is_unique === true ? "—" : p.stock}</td>
+                        <td className="px-4 py-3">{p.is_unique === true ? "—" : p.stock}{p.is_unique !== true && productNeedsRelist(p, relistPending) && <span data-testid="relist-stock-badge" className="block mt-1 w-max rounded-full bg-[#8f6075] text-white px-2 py-0.5 text-[10px]">{RELIST_LABEL} · {pendingFor(p, relistPending).remaining}</span>}</td>
                         <td className="px-4 py-3">
                           <button
                             onClick={() => toggleActive(p)}
@@ -1486,13 +1502,31 @@ export default function AdminPage() {
                         : "Cette pièce est vendue (commande " + ref + ")." + (canRelist ? "" : " Pour la remettre en vente, marquez d'abord la commande comme remboursée.")}
                       {canRelist && (
                         <div className="mt-2">
-                          <button type="button" onClick={() => relistPiece(info.orderId)} className="rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white px-4 h-8 text-xs">Remettre en vente</button>
+                          <button type="button" onClick={() => relistPiece(info.orderId, productForm.id, 1)} className="rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white px-4 h-8 text-xs">Remettre en vente</button>
                         </div>
                       )}
                     </div>
                   );
                 })()}
 
+                  {productForm.id && productForm.is_unique !== true && pendingFor(productForm, relistPending) && ( /* ZENORIA_MP3_5C_PART2 */
+                    <div className="sm:col-span-2 rounded-xl px-4 py-3 text-xs leading-5 bg-[#f5edf1] text-[#412f3b] ring-1 ring-[#8f6075]" data-testid="relist-stock-box">
+                      <div className="font-semibold text-[#8f6075] mb-1">{RELIST_LABEL} : {pendingFor(productForm, relistPending).remaining} exemplaire(s) remboursé(s)</div>
+                      {pendingFor(productForm, relistPending).orders.map((o) => {
+                        const key = String(o.order_id);
+                        const raw = relistQty[key] ?? String(o.remaining);
+                        const n = parseRelistQty(raw, o.remaining);
+                        return (
+                          <div key={key} className="flex flex-wrap items-center gap-2 mt-1.5">
+                            <span>Commande {formatOrderReference(holdOrders[o.order_id] || { id: o.order_id })} · restant(s) {o.remaining}</span>
+                            <input type="number" min={1} max={o.remaining} step={1} value={raw} onChange={(e) => setRelistQty((q) => ({ ...q, [key]: e.target.value }))} aria-label="Quantité à remettre en vente" className="w-20 rounded-full border border-[#eadfe4] bg-white px-3 h-8 text-xs" />
+                            <button type="button" disabled={n === null} onClick={() => relistPiece(o.order_id, productForm.id, n)} className="rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white px-4 h-8 text-xs disabled:opacity-50">Remettre en vente</button>
+                          </div>
+                        );
+                      })}
+                      <p className="mt-1.5 text-[#8b737e]">Le stock n&apos;est augmenté qu&apos;après votre confirmation du contrôle physique.</p>
+                    </div>
+                  )}
                 <label className="text-sm sm:col-span-2">
                   <span className="text-xs text-[#8b737e]">Phrases de présentation (descriptif de vente)</span>
                   <textarea rows={3} value={productForm.pitch} onChange={(e) => setProductForm({ ...productForm, pitch: e.target.value })}

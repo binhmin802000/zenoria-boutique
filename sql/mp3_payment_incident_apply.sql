@@ -50,16 +50,16 @@ REVOKE ALL ON TABLE public.payment_incidents FROM PUBLIC, anon, authenticated, s
 CREATE POLICY payment_incidents_admin_select ON public.payment_incidents FOR SELECT USING (public.is_admin());
 
 -- Garde-fou unique, valable pour toutes les fonctions existantes (annulation automatique,
--- annulation par la cliente ou l'administration, confirmation normale).
+-- annulation par la cliente ou l'administration, confirmation normale, prolongation de l'echeance).
 CREATE FUNCTION public.mp3_orders_incident_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 BEGIN
- IF NEW.status IS DISTINCT FROM OLD.status
+ IF (NEW.status IS DISTINCT FROM OLD.status OR NEW.transfer_due_at IS DISTINCT FROM OLD.transfer_due_at) -- L6 : prolongation aussi gelee
     AND EXISTS (SELECT 1 FROM public.payment_incidents WHERE order_id = OLD.id AND status = 'open') THEN
    RAISE EXCEPTION 'INCIDENT_OPEN';
  END IF;
  RETURN NEW;
 END $$;
-CREATE TRIGGER orders_incident_guard BEFORE UPDATE OF status ON public.orders
+CREATE TRIGGER orders_incident_guard BEFORE UPDATE OF status, transfer_due_at ON public.orders
  FOR EACH ROW EXECUTE FUNCTION public.mp3_orders_incident_guard();
 
 CREATE FUNCTION public.admin_open_payment_incident(p_order_id bigint, p_amount numeric, p_received_on date, p_reason text, p_note text DEFAULT NULL)

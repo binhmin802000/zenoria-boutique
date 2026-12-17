@@ -15,4 +15,8 @@ globalThis.rpc=async()=>({error:new Error('NOT_ALLOWED')});
 await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',false),/NOT_ALLOWED/);
 globalThis.rpc=async()=>({data:null});
 await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',false),/PAYMENT_CONFIG_INVALID/);
+// ZENORIA_O3_VERROU_CARTE : le refus du verrou base devient un message clair (ecran Moyens de paiement et Configuration)
+globalThis.rpc=async()=>({error:{message:'CARD_REQUIRES_STRIPE_PRODUCTION'}});
+await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',true),(e)=>!(e instanceof TransferNotReadyError) && e.message==="La carte bancaire ne peut pas être activée en mode Production tant que Stripe Production n'est pas branché.");
+await assert.rejects(setPaymentMethod(null,null,'stripe_enabled',true),(e)=>!/CARD_REQUIRES_STRIPE_PRODUCTION/.test(e.message));
 console.log('MP7 paymentActions OK');

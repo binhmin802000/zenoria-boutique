@@ -169,12 +169,13 @@ test("erreurs : chaque code SQL du parcours incident a un message precis", async
 });
 
 // Actualisation des compteurs : loadAdminCounters execute avec une fausse base (aucune connexion reelle).
-async function runCounters({ mode, incidents, orders }) {
+async function runCounters({ mode, incidents, orders, reviews = [] }) {
   const libs = await Promise.all(["paymentSettings", "pieceLock", "reviewsSettings", "dates", "incidentActions"].map((n) => import("../lib/" + n + ".js")));
   const [ps, pl, rs, dt, ia] = libs;
   const body = countersN.split("\n").filter((l) => !/^import /.test(l)).join("\n").replace(/^export /gm, "");
   const answer = (table, filters) => {
     if (table === "orders") return { data: orders, error: null };
+    if (table === "reviews") return { data: reviews, error: null }; // ZENORIA_O2_COMPTEURS_MODE
     if (table === "site_settings" && filters.key === "production_mode") return mode instanceof Error ? { data: null, error: { message: "boom" } } : { data: mode === undefined ? null : { value: { enabled: mode } }, error: null };
     if (table === "site_settings") return { data: { value: { grace_days: 2 } }, error: null };
     return { data: [], error: null };
@@ -209,8 +210,12 @@ test("compteurs : mode Test, commandes gelees hors alertes", async () => {
 test("compteurs : mode Production, incidents de test exclus du compteur", async () => {
   const c = await runCounters({ mode: true, incidents: OPEN, orders: ORDERS });
   assert.equal(c.orders.incidents, 1); assert.equal(c.orders.incidentsIncludeTest, false);
-  assert.equal(c.orders.alert, 1, "les deux commandes gelees restent hors alertes");
-  assert.equal(c.orders.menu, 1 + 1 + 1);
+  // ZENORIA_O2_COMPTEURS_MODE : en mode Production les commandes de test sortent aussi des alertes et des « a expedier »
+  assert.equal(c.orders.alert, 0, "commande 3 (test) exclue ; commande 2 gelee hors alertes");
+  assert.equal(c.orders.toShip, 0, "commande 4 (test) exclue");
+  assert.equal(c.orders.waitingTransfer, 1, "seule la commande reelle 2");
+  assert.equal(c.orders.menu, 0 + 0 + 1);
+  assert.equal(c.includeTest, false); assert.equal(c.productionMode, true);
 });
 test("compteurs : SQL absent / panne = etat inconnu, jamais zero", async () => {
   for (const inc of [{ data: null, error: { code: "PGRST202", message: "Could not find the function" } }, new Error("network")]) {
@@ -226,4 +231,54 @@ test("compteurs : mode Production illisible = tout compte et signale", async () 
     const c = await runCounters({ mode, incidents: OPEN, orders: ORDERS });
     assert.equal(c.orders.incidents, 2); assert.ok(c.failed.includes("mode Production"));
   }
+});
+
+// ZENORIA_O2_COMPTEURS_MODE : commandes et avis de test comptes selon le mode Production effectif (meme regle que D2).
+test("O2 : regle countsTestData (Test = comptes, Production = exclus, illisible = comptes)", async () => {
+  const src = counters.replace(/\r\n/g, "\n");
+  const fn = src.slice(src.indexOf("export function countsTestData"), src.indexOf("\n}\n", src.indexOf("export function countsTestData")) + 2).replace(/^export /, "");
+  const countsTestData = new Function(fn + "\nreturn countsTestData;")();
+  assert.equal(countsTestData(false), true);
+  assert.equal(countsTestData(true), false);
+  for (const v of [null, undefined, "true", 1]) assert.equal(countsTestData(v), true, "illisible : tout est compte");
+  assert.ok(!/COUNT_TEST_DATA/.test(counters), "interrupteur fixe supprime");
+  assert.match(counters, /select\("id, status, created_at, is_test"\)\.eq\("status", "pending"\)/);
+});
+const O2_ORDERS = [
+  { id: 21, status: "paid", is_test: true, total: 80, paid_at: new Date().toISOString() },
+  { id: 22, status: "shipped", is_test: false, total: 120, paid_at: new Date().toISOString() },
+  { id: 23, status: "pending_transfer", is_test: true, transfer_due_at: new Date(Date.now() + 5 * 86400000).toISOString(), total: 30 },
+];
+const O2_REVIEWS = [
+  { id: 1, status: "pending", created_at: new Date().toISOString(), is_test: true },
+  { id: 2, status: "pending", created_at: new Date().toISOString(), is_test: false },
+];
+test("O2 : mode Test, commandes et avis de test compris", async () => {
+  const c = await runCounters({ mode: false, incidents: { data: [], error: null }, orders: O2_ORDERS, reviews: O2_REVIEWS });
+  assert.deepEqual(c.failed, []); assert.equal(c.includeTest, true); assert.equal(c.productionMode, false);
+  assert.equal(c.month.revenue, 200); assert.equal(c.month.count, 2);
+  assert.equal(c.orders.toShip, 1); assert.equal(c.orders.waiting, 1); assert.equal(c.orders.open, 3);
+  assert.equal(c.reviews.pending, 2); assert.equal(c.todoTotal, 1 + 2);
+});
+test("O2 : mode Production, commandes et avis de test exclus", async () => {
+  const c = await runCounters({ mode: true, incidents: { data: [], error: null }, orders: O2_ORDERS, reviews: O2_REVIEWS });
+  assert.deepEqual(c.failed, []); assert.equal(c.includeTest, false);
+  assert.equal(c.month.revenue, 120); assert.equal(c.month.count, 1); assert.equal(c.month.average, 120);
+  assert.equal(c.orders.toShip, 0); assert.equal(c.orders.waiting, 0); assert.equal(c.orders.open, 1);
+  assert.equal(c.reviews.pending, 1); assert.equal(c.todoTotal, 0 + 1);
+});
+test("O2 : mode Production illisible, tout compte et signale", async () => {
+  for (const mode of [undefined, new Error("x")]) {
+    const c = await runCounters({ mode, incidents: { data: [], error: null }, orders: O2_ORDERS, reviews: O2_REVIEWS });
+    assert.ok(c.failed.includes("mode Production")); assert.equal(c.includeTest, true); assert.equal(c.productionMode, null);
+    assert.equal(c.month.revenue, 200); assert.equal(c.reviews.pending, 2);
+  }
+});
+test("O2 : Accueil, lien vers les commandes et phrase selon le mode", () => {
+  const h = home.replace(/\r\n/g, "\n");
+  assert.ok(!/COUNT_TEST_DATA/.test(h));
+  assert.match(h, /const goOrders = \(filter, includeTest = c\.includeTest !== false\) =>/);
+  assert.match(h, /c\.productionMode === true\s*\? " Mode Production : les commandes et avis de test ne sont pas comptés\."/);
+  assert.match(h, /c\.productionMode === false\s*\? " Mode Test : les commandes et avis de test sont compris dans tous ces chiffres\."/);
+  assert.match(h, /" Mode Production illisible : toutes les commandes sont comptées, test compris\."/);
 });

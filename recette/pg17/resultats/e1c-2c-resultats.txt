@@ -1,0 +1,75 @@
+== Copie jetable
+zenoria_k creee depuis zenoria_recette
+outils de test installes dans le schema ktest de la copie
+
+===== K1a : encaissement et remboursement simultanes du meme incident (commande 1)
+---- K1a
+  session A : AUCUNE_ERREUR lignes=1 duree=4.1s
+  session B : INCIDENT_STATE duree=2.6s
+  sonde : sessions en attente de verrou pendant A = 1
+OK  K1a une seule resolution : encaissement : resolved confirmed
+OK  K1a commande payee, 1 facture, aucune annulation : paid factures=1 rembourse=0
+
+===== K1b : deux encaissements simultanes du meme incident (commande 2)
+---- K1b
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : INCIDENT_STATE duree=2.7s
+  sonde : sessions en attente de verrou pendant A = 1
+OK  K1b commande payee une seule fois, 1 facture, 1 ligne de paiement : paid factures=1 paiements=1
+
+===== K4 : expedition et livraison par service_role (chemin reel de la route admin) pendant un incident (commande 3)
+OK  K4a expedition (filtre reel paid/shipped) d une commande en attente avec incident : AUCUNE_ERREUR lignes=0
+OK  K4b livraison (filtre reel) d une commande en attente avec incident : AUCUNE_ERREUR lignes=0
+OK  K4c modification forcee du statut par service_role : INCIDENT_OPEN
+---- K4d (A encaisse l incident, B expedie pendant ce temps)
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : AUCUNE_ERREUR lignes=0 duree=0.0s
+  sonde : sessions en attente de verrou pendant A = 0
+OK  K4d B n a modifie aucune ligne (la route repondrait 409 : doit d abord etre payee) : AUCUNE_ERREUR lignes=0
+OK  K4d commande payee non expediee, 1 facture : paid factures=1
+OK  K4e expedition apres resolution : AUCUNE_ERREUR lignes=1
+OK  K4e livraison apres expedition : AUCUNE_ERREUR lignes=1
+OK  K4e statut final commande 3 : delivered
+OK  K4f expedition de la commande 1 payee apres incident (K1a) : AUCUNE_ERREUR lignes=1
+OK  K4f statut final commande 1 : shipped
+
+===== K2 : resolution pendant l annulation automatique
+commandes fictives echues 10 (boucles) et 11 (bracelet), incidents 26 et 27
+---- K2a (A encaisse l incident de 10, B lance l annulation automatique)
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : AUCUNE_ERREUR lignes=1 duree=0.0s
+  sonde : sessions en attente de verrou pendant A = 0
+OK  K2a annulation automatique : nombre de commandes annulees : 0
+OK  K2a commande 10 payee, 1 facture, pas annulee : paid factures=1 auto=0
+OK  K2a commande 11 (incident ouvert) toujours en attente : pending_transfer
+---- K2b (A rembourse l incident de 11, B lance l annulation automatique)
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : AUCUNE_ERREUR lignes=1 duree=0.0s
+  sonde : sessions en attente de verrou pendant A = 0
+OK  K2b annulation automatique : nombre de commandes annulees : 0
+OK  K2b commande 11 annulee une seule fois par l admin, aucune facture : cancelled/admin factures=0 auto=0 liberations=1
+---- K2c (A annule automatiquement 12, B ouvre un incident sur 12 pendant ce temps)
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : INVALID_REASON duree=2.8s
+  sonde : sessions en attente de verrou pendant A = 1
+OK  K2c commande 12 annulee par le systeme, aucun incident cree : cancelled/system incidents=0
+
+===== K3 : deux reactivations simultanees sur la meme piece unique
+commandes fictives annulees 13 et 14 sur le meme pendentif, incidents 28 et 29
+---- K3
+  session A : AUCUNE_ERREUR lignes=1 duree=4.0s
+  session B : PIECE_UNAVAILABLE duree=2.7s
+  sonde : sessions en attente de verrou pendant A = 1
+OK  K3 une seule commande payee, l autre annulee : paid cancelled
+OK  K3 piece : 1 seule reservation consommee, aucune active : 1 consommee 0 active
+OK  K3 factures : 1 seule : 1
+OK  K3 incident de B toujours ouvert : open
+
+===== X2 : retour arriere avec un historique d incidents
+  sortie : ERROR:  MP3_INCIDENT_HISTORY_PRESENT ; code psql=3 (3 = arret sur erreur SQL)
+OK  X2 refus MP3_INCIDENT_HISTORY_PRESENT et code 3 : refuse 3
+OK  X2 rien supprime (incidents, trigger, 4 fonctions) : 7 1 4
+
+== Suppression de la copie jetable
+zenoria_k supprimee
+bases restantes : postgres template0 template1 zenoria_recette

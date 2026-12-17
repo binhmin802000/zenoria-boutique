@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {validTransferKey,transferIntent,prepareAttempt,readAttempt,forgetAttempt,attemptSlot} from '../lib/transferIdempotency.js';
+const storage=()=>{const m=new Map();return {getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
+const intent=transferIntent([{id:1,qty:1}],null,{line1:'Private address'});
+test('retry after reload and hash parity',async()=>{const s=storage();const a=await prepareAttempt(s,'a',intent);assert.ok(validTransferKey(a.key));assert.deepEqual(await prepareAttempt(s,'a',intent),a);assert.equal(readAttempt(s,'a').fingerprint,createHash('sha256').update(a.key+'\n'+intent).digest('hex'));assert.ok(!s.getItem(attemptSlot('a')).includes('Private address'));});
+test('changed intent does not rotate key',async()=>{const s=storage();const a=await prepareAttempt(s,'a',intent);assert.deepEqual(await prepareAttempt(s,'a','changed'),{key:a.key,changed:true});});
+test('account isolation and safe removal',async()=>{const s=storage();const a=await prepareAttempt(s,'a',intent);const b=await prepareAttempt(s,'b',intent);assert.notEqual(a.key,b.key);forgetAttempt(s,'a',b.key);assert.equal(readAttempt(s,'a').key,a.key);forgetAttempt(s,'a',a.key);assert.equal(readAttempt(s,'a'),null);assert.equal(readAttempt(s,'b').key,b.key);});
+test('normalization',()=>assert.equal(transferIntent([{id:2,qty:1},{id:1,qty:2}],' code ',{line1:' a '}),transferIntent([{id:1,qty:2},{id:2,qty:1}],'CODE',{line1:'a'})));
+test('invalid storage fails closed',async()=>{const s=storage();s.setItem(attemptSlot('a'),'{}');await assert.rejects(prepareAttempt(s,'a',intent),/TRANSFER_STORAGE_INVALID/);});
+test('storage failure blocks sending',async()=>{const s=storage();s.setItem=()=>{throw new Error('quota');};await assert.rejects(prepareAttempt(s,'a',intent),/quota/);});
+test('parallel preparation shares key',async()=>{const s=storage();const [a,b]=await Promise.all([prepareAttempt(s,'a',intent),prepareAttempt(s,'a',intent)]);assert.equal(a.key,b.key);});

@@ -1,0 +1,179 @@
+Le format de sortie est unaligned.
+SET
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+===== G1 : refus a l ouverture d un incident
+BEGIN
+
+INSERT 0 1
+OK  G1a commande payee par carte : ORDER_STATE
+OK  G1b commande deja payee : ORDER_STATE
+OK  G1c montant 0 : INVALID_AMOUNT
+OK  G1d montant au millieme (10,005) : INVALID_AMOUNT
+OK  G1e montant negatif : INVALID_AMOUNT
+OK  G1f montant > 1 000 000 : INVALID_AMOUNT
+OK  G1g date de reception future : INVALID_DATE
+OK  G1h date anterieure a la commande : INVALID_DATE
+OK  G1i date absente : INVALID_DATE
+OK  G1j motif order_cancelled sur commande en attente : INVALID_REASON
+OK  G1k motif inconnu : INVALID_REASON
+OK  G1l motif stock_unavailable sur commande annulee : INVALID_REASON
+OK  G1m motif Autre sans note : NOTE_REQUIRED
+OK  G1n note de 501 caracteres : INVALID_NOTE
+OK  G1o commande inexistante : ORDER_NOT_FOUND
+OK  G1p aucun incident cree par ces refus : 0
+ROLLBACK
+===== G2, A1 a A4, C3 : incident ouvert sur la commande 1
+BEGIN
+
+UPDATE 2
+OK  G2a incident ouvert : open 51.90 stock_unavailable
+OK  G2b historique interne ecrit (non visible cliente) : 1
+OK  G2c second incident sur la meme commande : INCIDENT_OPEN
+OK  G2d commande ni payee ni facturee : pending_transfer paid_at=NULL factures=0
+psql:outils/e1c-scenarios-l6.sql:73: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+OK  A1a annulation automatique : nombre annule (commande 3 seule) : 1
+OK  A1b annulation automatique : commande 1 sautee, commande 3 annulee : 1=pending_transfer 3=cancelled/system
+
+OK  A1c annulation par la cliente : INCIDENT_OPEN
+OK  C3a historique cliente : aucune note d incident visible : 0
+INFO C3b historique cliente (statut : message) : pending_transfer : [masque] | pending_transfer : [masque]
+
+OK  A1d annulation admin (virement) : INCIDENT_OPEN
+OK  A1e annulation admin (generique) : INCIDENT_OPEN
+OK  A2 prolongation de l echeance : INCIDENT_OPEN
+OK  A3 confirmation normale : INCIDENT_OPEN
+OK  A4 modification directe du statut en base : INCIDENT_OPEN
+OK  A5 commande 1 toujours en attente et reservee : pending_transfer reservations=1
+ROLLBACK
+===== B1, B4, F2 : remboursement d un incident sur commande en attente
+BEGIN
+
+OK  B1a remboursement : AUCUNE_ERREUR
+OK  B1b incident clos par remboursement : resolved refunded true
+OK  B1c commande annulee par l administration : cancelled/admin
+OK  B1d reservation liberee : 0 active, 1 liberee
+OK  B1e stock du bracelet inchange (aucun bijou vendu) : 5
+OK  F2 aucune facture apres remboursement : 0
+OK  B1f message visible par la cliente : 1
+OK  B4a encaisser un incident deja rembourse : INCIDENT_STATE
+OK  B4b rembourser deux fois : INCIDENT_STATE
+OK  B4c nouvel incident possible apres resolution ? (commande annulee) : AUCUNE_ERREUR
+ROLLBACK
+===== B2, B3 : remboursement d un incident sur commande deja annulee
+BEGIN
+
+OK  B3a date de remboursement anterieure a la reception : INVALID_DATE
+OK  B3b date de remboursement future : INVALID_DATE
+OK  B3c motif vide : INVALID_REASON
+OK  B3d motif de 501 caracteres : INVALID_REASON
+OK  B3e incident toujours ouvert apres ces refus : open
+OK  B2a remboursement : AUCUNE_ERREUR
+OK  B2b commande toujours annulee, aucune nouvelle liberation : cancelled liberees=1 actives=0
+OK  B2c aucune facture : 0
+ROLLBACK
+===== R1, F1 : encaissement apres incident sur commande annulee (reactivation)
+BEGIN
+
+INFO R1 resultat : {"order_id": 3, "resolution": "confirmed", "incident_id": 16, "reactivated": true, "invoice_number": "TEST-FA-2026-12-00001"}
+OK  R1a commande reactivee puis payee : paid recu=120.00 paye=true
+OK  R1b piece unique : nouvelle reservation consommee : 1 consommee, 0 active
+OK  R1c incident clos par encaissement : resolved confirmed
+OK  R1d historique visible : reactivation puis paiement : 1+1
+OK  F1a une seule facture, numerotation test : 1 true true
+INFO F1b cinq montants (total contractuel ; encaisse ; ecart ; facture) : total=120.00 ; encaisse=120.00 ; ecart=0.00 ; facture TTC=120.00 (TEST-FA-2026-12-00001)
+OK  F1c remboursement integral = montant encaisse (120,00) : AUCUNE_ERREUR
+ROLLBACK
+===== F3 : encaissement apres incident, virement INFERIEUR au total (commande en attente)
+BEGIN
+
+OK  F3a encaissement : AUCUNE_ERREUR
+INFO F3b cinq montants : total=51.90 ; encaisse=50.00 ; ecart=-1.90 ; facture TTC=51.90 ; incident=50.00
+OK  F3c remboursement du total contractuel (51,90) : REFUND_NOT_FULL
+OK  F3d remboursement du montant encaisse (50,00) : AUCUNE_ERREUR
+INFO F3e note d ecart dans l historique visible : Paiement par virement confirmé : 50,00 € reçu le 17/12/2026 — écart avec le total (51,90 €) : Virement partiel recu (fictif).
+ROLLBACK
+===== F4, R5 : encaissement apres incident, virement SUPERIEUR au total, sans note, echeance depassee
+BEGIN
+
+UPDATE 1
+OK  F4a encaissement accepte malgre echeance depassee et ecart sans note saisie : AUCUNE_ERREUR
+INFO F4b cinq montants : total=51.90 ; encaisse=60.00 ; ecart=8.10 ; facture TTC=51.90
+INFO F4c note d ecart generee automatiquement : Paiement par virement confirmé : 60,00 € reçu le 17/12/2026 — écart avec le total (51,90 €) : Encaissement après incident n° 18.
+OK  F4d remboursement integral = 60,00 : AUCUNE_ERREUR
+ROLLBACK
+===== R2, T1 : reactivation refusee, stock insuffisant
+BEGIN
+
+
+
+
+UPDATE 1
+OK  R2 encaissement avec stock epuise : STOCK_UNAVAILABLE
+OK  T1a tout est annule : incident ouvert, commande annulee, aucune reservation, aucune facture : open cancelled 0 0
+ROLLBACK
+===== R3, T1 : reactivation refusee, piece unique reprise par une autre commande
+BEGIN
+
+
+
+
+OK  R3 encaissement alors que la piece est reservee ailleurs : PIECE_UNAVAILABLE
+OK  T1b tout est annule : incident ouvert, commande annulee, piece toujours a l autre commande : open cancelled 1 0
+ROLLBACK
+===== R4, T1 : reactivation refusee, bijou mis hors ligne
+BEGIN
+
+UPDATE 1
+OK  R4 encaissement d un bijou hors ligne : PRODUCT_UNAVAILABLE
+OK  T1c tout est annule : incident ouvert, commande annulee : open cancelled
+ROLLBACK
+===== C1, C2 : confidentialite (roles Supabase simules)
+BEGIN
+
+
+SET
+psql:outils/e1c-scenarios-l6.sql:202: NOTICE:  OK  C1a anon lit la table : refus 42501
+DO
+psql:outils/e1c-scenarios-l6.sql:203: NOTICE:  OK  C2a anon appelle la liste : refus 42501
+DO
+psql:outils/e1c-scenarios-l6.sql:204: NOTICE:  OK  C2b anon ouvre un incident : refus 42501
+DO
+RESET
+SET
+psql:outils/e1c-scenarios-l6.sql:207: NOTICE:  OK  C1b cliente connectee lit la table : refus 42501
+DO
+psql:outils/e1c-scenarios-l6.sql:208: NOTICE:  OK  C1c cliente connectee ecrit dans la table : refus 42501
+DO
+psql:outils/e1c-scenarios-l6.sql:209: NOTICE:  OK  C2c cliente appelle la liste : FORBIDDEN
+DO
+psql:outils/e1c-scenarios-l6.sql:210: NOTICE:  OK  C2d cliente ouvre un incident : FORBIDDEN
+DO
+psql:outils/e1c-scenarios-l6.sql:211: NOTICE:  OK  C2e cliente rembourse : FORBIDDEN
+DO
+psql:outils/e1c-scenarios-l6.sql:212: NOTICE:  OK  C2f cliente encaisse : FORBIDDEN
+DO
+RESET
+SET
+psql:outils/e1c-scenarios-l6.sql:215: NOTICE:  OK  C1d service_role lit la table : refus 42501
+DO
+RESET
+
+SET
+psql:outils/e1c-scenarios-l6.sql:219: NOTICE:  INFO C1e administratrice, acces direct a la table : refus 42501
+DO
+psql:outils/e1c-scenarios-l6.sql:220: NOTICE:  OK  C2g administratrice, liste par la fonction : 1 incident(s) ouvert(s)
+DO
+RESET
+ROLLBACK
+===== Etat final (doit etre identique a l etat de depart)
+OK  Z1 incidents en base : 0
+OK  Z2 commandes : 1=pending_transfer 2=pending_transfer 3=pending_transfer
+OK  Z3 factures : 0

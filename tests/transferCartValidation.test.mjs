@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {validateTransferCart as validate,buildTransferLines as build} from '../lib/transferCartValidation.js';
+const normal={id:1,active:true,price:50,is_unique:false}; const unique={id:2,active:true,price:60,is_unique:true};
+for(const qty of [0,-2,1.8,undefined,null,"2",true,NaN,Infinity,1000]) test(`invalid qty ${String(qty)}`,()=>assert.equal(validate([{id:1,qty}]).code,'INVALID_QTY'));
+for(const id of [0,-1,1.2,null,"1",true,Infinity]) test(`invalid id ${String(id)}`,()=>assert.equal(validate([{id,qty:1}]).code,'INVALID_ITEMS'));
+test('duplicate',()=>assert.equal(validate([{id:1,qty:1},{id:1,qty:1}]).code,'INVALID_ITEMS'));
+test('valid normal',()=>assert.equal(build(validate([{id:1,qty:2}]).items,[normal]).lines[0].qty,2));
+test('valid mixed',()=>assert.equal(build(validate([{id:1,qty:1},{id:2,qty:1}]).items,[normal,unique]).lines.length,2));
+test('unique qty',()=>assert.equal(build([{id:2,qty:2}],[unique]).code,'UNIQUE_QTY'));
+test('no clipping',()=>{const r=validate([{id:1,qty:15}]);assert.equal(r.items[0].qty,15);assert.equal(build(r.items,[normal]).code,'TRANSFER_CAP')});
+test('missing second item',()=>assert.equal(build([{id:1,qty:1},{id:2,qty:1}],[normal]).code,'PRODUCT_UNAVAILABLE'));
+test('inactive',()=>assert.equal(build([{id:1,qty:1}],[{...normal,active:false}]).code,'PRODUCT_UNAVAILABLE'));

@@ -22,15 +22,32 @@
 //   succes -> { ok: true, orderId, total, dueAt }
 //   erreur -> { ok: false, error: "..." }
 // ============================================================
+import { createHash } from "node:crypto";
+import { validTransferKey, transferIntent } from "@/lib/transferIdempotency";
 import { supabase } from "@/lib/supabase";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { SITE_SETTINGS_TABLE } from "@/lib/siteSettings";
-import { SHIPPING_KEY, DEFAULT_SHIPPING, parseShippingSetting } from "@/lib/shippingSettings";
+import { SHIPPING_KEY } from "@/lib/shippingSettings";
 import { computeTotals, effectivePrice } from "@/lib/cartTotals";
 import { validateTransferCheckout } from "@/lib/bankTransferValidation";
 
+import { validateTransferCart, buildTransferLines } from "@/lib/transferCartValidation";
+import { validPrices, validShipping, validPromo, validTotals } from "@/lib/transferFinancialValidation";
+
 function errorForCode(code) {
   const map = {
+    IDEMPOTENCY_CONFLICT: {status:409,message:"Cette tentative correspond à un autre panier ou à une autre adresse. Vérifiez la commande précédente."},
+    IDEMPOTENCY_RETIRED: {status:409,message:"Cette tentative est fermée. Vérifiez la commande précédente avant de recommencer."},
+    FINANCIAL_CHANGED: { status: 409, message: "Les montants ont changé. Vérifiez votre panier." },
+    FINANCIAL_INVALID: { status: 503, message: "Le paiement est temporairement indisponible." },
+    PROMO_INVALID: { status: 409, message: "Ce code promotionnel n’est plus valide." },
+    STOCK_UNAVAILABLE: {status:409,message:"La quantité disponible d’un bijou de votre panier a changé. Vérifiez votre panier."},
+    PRODUCTION_MODE_CHANGED: {status:409,message:"Les conditions de commande ont changé. Vérifiez votre panier."},
+    PRODUCTION_MODE_INVALID: {status:503,message:"Le paiement est temporairement indisponible."},
+    PAYMENT_CONFIG_INVALID: {status:503,message:"Le paiement est temporairement indisponible."},
+    RESERVATION_MISMATCH: {status:409,message:"La réservation a changé. Vérifiez votre panier."},
+    INVALID_EXPIRATION: {status:503,message:"Le paiement est temporairement indisponible."},
+    ORDER_STATE: {status:409,message:"La commande ne peut pas être créée dans son état actuel."},
     AUTH_REQUIRED: { status: 401, message: "Un compte est nécessaire pour payer par virement. Connectez-vous ou créez votre compte." },
     INVALID_EMAIL: { status: 400, message: "Adresse e-mail invalide." },
     INVALID_ITEMS: { status: 400, message: "Panier invalide." },
@@ -43,10 +60,10 @@ function errorForCode(code) {
     PIECE_UNAVAILABLE: { status: 409, message: "Une pièce unique de votre panier vient d'être réservée ou vendue. Retirez-la de votre panier pour continuer. Si cette bague vous intéresse, écrivez-nous." },
     PRICE_MISMATCH: { status: 409, message: "Le prix d'un article a changé. Merci de recharger votre panier." },
     SUBTOTAL_MISMATCH: { status: 409, message: "Le total a changé. Merci de recharger votre panier." },
-    TRANSFER_CAP: { status: 409, message: "Vous avez déjà 2 bagues en attente de virement. Finalisez ou annulez une commande pour en passer une nouvelle." },
+    TRANSFER_CAP: { status: 409, message: "Deux bagues maximum peuvent être en attente de virement sur votre compte. Vérifiez votre panier et vos commandes en attente." },
   };
-  const key = String(code || "").split(":")[0];
-  return map[key] || { status: 500, message: "Impossible de créer la commande pour le moment." };
+  const key = String(code || "").split(":")[0].trim();
+  return (Object.hasOwn(map, key) && map[key]) || { status: 500, message: "Impossible de créer la commande pour le moment." };
 }
 
 export default async function handler(req, res) {
@@ -83,7 +100,25 @@ export default async function handler(req, res) {
       return res.status(401).json({ ok: false, error: "Reconnectez-vous avant de payer." });
     }
 
-    const { items, promoCode, shipping } = req.body || {};
+    const { items, promoCode, shipping, idempotencyKey, action } = req.body || {};
+    res.setHeader("Cache-Control", "no-store");
+    if (!validTransferKey(idempotencyKey) || (action != null && action !== "recover")) {
+      return res.status(400).json({ok:false,code:"INVALID_IDEMPOTENCY_KEY",error:"Tentative de commande invalide. Rechargez la page."});
+    }
+    const key = idempotencyKey.toLowerCase();
+    const lookup = async retire => {
+      const {data,error} = await supabaseAdmin.rpc("mp3_transfer_attempt", {p_user_id:checkoutUser.id,p_key:key,p_retire:retire});
+      if (error || !["found","missing","retired"].includes(data?.state)) return null;
+      return data;
+    };
+    const replay = row => res.status(200).json({ok:true,orderId:row.order_id,total:row.total,dueAt:row.due_at,status:row.status,isTest:row.is_test,replayed:true});
+    const unavailableAttempt = () => res.status(503).json({ok:false,error:"Vérification de la commande indisponible. Réessayez sans changer de tentative."});
+    const conflict = code => res.status(409).json({ok:false,code,error:errorForCode(code).message});
+    if (action === "recover") {
+      const previous = await lookup(true);
+      if (!previous || previous.state === "missing") return unavailableAttempt();
+      return previous.state === "found" ? replay(previous) : res.status(200).json({ok:true,retired:true});
+    }
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ ok: false, error: "panier vide" });
@@ -93,11 +128,17 @@ export default async function handler(req, res) {
     }
 
     // 2) Relit les vrais produits en base (jamais les prix envoyes par le navigateur)
-    const ids = items.map((it) => Number(it && it.id)).filter((id) => Number.isFinite(id));
-    if (ids.length === 0) {
-      return res.status(400).json({ ok: false, error: "aucun identifiant de produit valide" });
+    const checked = validateTransferCart(items);
+    if (!checked.ok) { const {status,message}=errorForCode(checked.code); return res.status(status).json({ok:false,error:message,code:checked.code}); }
+    if (Array.isArray(shipping) || (promoCode != null && typeof promoCode !== "string")) {
+      return res.status(400).json({ok:false,error:"Données de commande invalides."});
     }
-
+    const fingerprint = createHash("sha256").update(key + "\n" + transferIntent(checked.items,promoCode,shipping)).digest("hex");
+    const previous = await lookup(false);
+    if (!previous) return unavailableAttempt();
+    if (previous.state === "retired") return conflict("IDEMPOTENCY_RETIRED");
+    if (previous.state === "found") return previous.fingerprint === fingerprint ? replay(previous) : conflict("IDEMPOTENCY_CONFLICT");
+    const ids = checked.items.map(it => it.id);
     const { data: productsRows, error: prodErr } = await supabase
       .from("products")
       .select("id, name, price, promo_price, stock, active, is_unique")
@@ -108,59 +149,33 @@ export default async function handler(req, res) {
       return res.status(500).json({ ok: false, error: "impossible de lire le catalogue" });
     }
 
-    const productById = new Map((productsRows || []).map((p) => [p.id, p]));
-
-    // 3) Reconstitue les lignes du panier a partir des DONNEES EN BASE,
-    //    jamais a partir de ce qu'a envoye le navigateur.
-    const lines = [];
-    for (const it of items) {
-      const row = productById.get(Number(it && it.id));
-      if (!row) continue;
-      const requestedQty = Math.floor(Number(it.qty) || 1);
-      if (row.is_unique === true && requestedQty !== 1) {
-        return res.status(400).json({ ok: false, error: `La pièce unique « ${row.name} » est limitée à un seul exemplaire.` });
-      }
-      const qty = row.is_unique === true ? 1 : Math.max(1, Math.min(10, requestedQty));
-      lines.push({
-        product: {
-          id: row.id,
-          name: row.name,
-          price: Number(row.price),
-          promoPrice: row.promo_price !== null && row.promo_price !== undefined ? Number(row.promo_price) : null,
-          isUnique: row.is_unique === true,
-        },
-        qty,
-      });
+    const built = buildTransferLines(checked.items, productsRows);
+    if (!built.ok) { const {status,message}=errorForCode(built.code); return res.status(status).json({ok:false,error:message,code:built.code,...(built.productIds ? {productIds:built.productIds}: {})}); }
+    const lines = built.lines;
+    // MP3-4c: never fall back to default financial settings at checkout.
+    const unavailable = () => res.status(503).json({ ok: false, error: "Le paiement est temporairement indisponible." });
+    if (!validPrices(productsRows)) return unavailable();
+    if (promoCode != null && typeof promoCode !== "string") {
+      return res.status(400).json({ ok: false, error: "Code promotionnel invalide." });
     }
-
-    if (lines.length === 0) {
-      return res.status(400).json({ ok: false, error: "aucun article valide dans le panier" });
-    }
-
-    // 4) Relit le code promo en base (jamais ce qu'envoie le navigateur)
+    const normalizedPromoCode = (promoCode || "").trim().toUpperCase();
     let promo = null;
-    let normalizedPromoCode = "";
-    if (promoCode && String(promoCode).trim()) {
-      normalizedPromoCode = String(promoCode).trim().toUpperCase();
-      const { data: promoRow } = await supabase
-        .from("promo_codes")
-        .select("code, type, value, label, active")
-        .eq("code", normalizedPromoCode)
-        .eq("active", true)
-        .maybeSingle();
-      if (promoRow) promo = { type: promoRow.type, value: Number(promoRow.value), label: promoRow.label };
+    if (normalizedPromoCode) {
+      const { data: promoRow, error: promoErr } = await supabase.from("promo_codes")
+        .select("code, type, value, active, starts_at, ends_at")
+        .eq("code", normalizedPromoCode).eq("active", true).maybeSingle();
+      if (promoErr) return unavailable();
+      if (!validPromo(promoRow)) {
+        return res.status(409).json({ ok: false, error: "Ce code promotionnel n’est plus valide." });
+      }
+      promo = promoRow;
     }
-
-    // 5) Relit le reglage de livraison en base
-    const { data: settingsRows } = await supabase
-      .from(SITE_SETTINGS_TABLE)
-      .select("key, value")
-      .in("key", [SHIPPING_KEY]);
-    const shippingRow = (settingsRows || []).find((r) => r.key === SHIPPING_KEY);
-    const shippingCfg = parseShippingSetting(shippingRow ? shippingRow.value : null) || DEFAULT_SHIPPING;
-
-    // 6) Recalcule le total avec EXACTEMENT la meme logique que le site et la carte
+    const { data: settingsRows, error: shippingErr } = await supabase.from(SITE_SETTINGS_TABLE)
+      .select("key, value").in("key", [SHIPPING_KEY]);
+    const shippingCfg = (settingsRows || []).find(r => r.key === SHIPPING_KEY)?.value;
+    if (shippingErr || !validShipping(shippingCfg)) return unavailable();
     const totals = computeTotals(lines, promo, shippingCfg);
+    if (!validTotals(totals)) return unavailable();
 
     // 7) Construit le tableau d'items au format attendu par create_transfer_order
     //    (unit_price doit matcher le regex '^[0-9]{1,6}(\.[0-9]{1,2})?$' cote SQL)
@@ -179,7 +194,9 @@ export default async function handler(req, res) {
 
     // 8) Appelle la fonction SQL atomique (service_role, verifie tout en interne :
     //    prix, plafond, reservation des pieces uniques, historique)
-    const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc("create_transfer_order", {
+    const { data: rpcResult, error: rpcError } = await supabaseAdmin.rpc("mp3_create_transfer_once", {
+      p_key: key,
+      p_fingerprint: fingerprint,
       p_user_id: checkoutUser.id,
       p_email: checkoutUser.email,
       p_items: rpcItems,
@@ -203,16 +220,18 @@ export default async function handler(req, res) {
       const { status, message } = errorForCode(rawMessage);
       const errorCode = rawMessage.split(":")[0].trim();
       const body = { ok: false, error: message };
-      if (errorCode === "PIECE_UNAVAILABLE") {
+      if (errorCode.startsWith("IDEMPOTENCY_")) body.code = errorCode;
+      if (["PIECE_UNAVAILABLE", "STOCK_UNAVAILABLE", "PRODUCT_UNAVAILABLE"].includes(errorCode)) {
         body.code = errorCode;
         body.productIds = (rawMessage.split(":")[1] || "").split(",").map((s) => Number(s.trim())).filter((n) => Number.isFinite(n) && n > 0);
       }
       if (status >= 500) {
-        console.error("[checkout-transfer] erreur non traduite de create_transfer_order :", errorCode.slice(0, 80) || "(sans code)", rpcError.code || "");
+        console.error("[checkout-transfer] échec de create_transfer_order :", errorCode.slice(0, 80) || "(sans code)", rpcError.code || "");
       }
       return res.status(status).json(body);
     }
 
+    if (rpcResult?.replayed === true) return replay(rpcResult);
     return res.status(200).json({
       ok: true,
       orderId: rpcResult.order_id,

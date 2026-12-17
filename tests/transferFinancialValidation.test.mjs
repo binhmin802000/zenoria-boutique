@@ -1,0 +1,12 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {money,validPrices,validShipping,validPromo,validTotals} from '../lib/transferFinancialValidation.js';
+for (const n of [-1,null,NaN,Infinity,1.001,'5']) test('invalid money '+String(n),()=>assert.equal(money(n),false));
+test('prices',()=>{assert.ok(validPrices([{price:50,promo_price:0}]));assert.ok(!validPrices([{price:50,promo_price:-1}]));assert.ok(!validPrices([{price:1000000}]));assert.ok(validPrices([{price:999999.99}]));});
+for (const v of [null,{}, {enabled:true,threshold:75,fee:0.1},{enabled:true,threshold:75}]) test('shipping invalid '+JSON.stringify(v),()=>assert.ok(!validShipping(v)));
+test('shipping valid',()=>assert.ok(validShipping({enabled:true,threshold:99,fee:5.6})));
+const base={active:true,type:'percent',value:20};
+const now=Date.parse('2026-12-16T00:00:00Z');
+for (const patch of [{value:150},{value:-1},{active:false},{starts_at:'2030-01-01'},{ends_at:'2020-01-01'},{type:'fixed',value:-5}]) test('promo invalid '+JSON.stringify(patch),()=>assert.ok(!validPromo({...base,...patch},now)));
+test('promo valid and boundary dates',()=>{assert.ok(validPromo(base,now));assert.ok(validPromo({...base,value:100,starts_at:new Date(now).toISOString()},now));assert.ok(!validPromo({...base,ends_at:new Date(now).toISOString()},now));assert.ok(validPromo({...base,type:'shipping'},now));});
+test('totals',()=>{assert.ok(validTotals({subtotal:100,discount:100,shipping:5.6,total:5.6}));assert.ok(!validTotals({subtotal:100,discount:100,shipping:0,total:0}));assert.ok(!validTotals({subtotal:100,discount:10,shipping:0,total:91}));});

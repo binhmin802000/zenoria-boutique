@@ -1,0 +1,125 @@
+Le format de sortie est unaligned.
+SET
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+CREATE FUNCTION
+===== GEL-1 et GEL-3 : bague unique (commande 3) et bracelet (commande 1) geles 60 jours par un incident ouvert
+BEGIN
+INSERT 0 1
+
+|
+UPDATE 1
+INFO GEL-1a reservation de la bague (expiration, anciennete) : active expires_at=vide age=60 j
+-- 24 passages successifs de l annulation automatique (equivalent d une journee a raison d un passage par heure)
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:61: WARNING:  auto_cancel_overdue_transfers : commande 3 non annulee : INCIDENT_OPEN
+OK  GEL-3a 24 passages : commandes annulees au total (seulement la commande temoin 2) : 1
+OK  GEL-3b commande temoin 2 annulee normalement par le systeme : cancelled/system
+OK  GEL-3c commandes gelees 1 et 3 toujours en attente : 1=pending_transfer 3=pending_transfer
+OK  GEL-3d aucune ligne d historique ajoutee aux commandes gelees : 4
+OK  GEL-1b reservation de la bague toujours active apres 60 jours et 24 passages : active
+OK  GEL-1c reservation du bracelet toujours active : active
+OK  GEL-1d boutique : la bague apparait reservee (pas en vente) : reserved
+OK  GEL-1e autre cliente, commande par virement de la bague : PIECE_UNAVAILABLE
+OK  GEL-1f autre cliente, reservation par carte de la bague (nettoyage des reservations expirees compris) : PIECE_UNAVAILABLE
+OK  GEL-1g cron Vercel : la commande gelee n est pas visee (statut pending + carte uniquement) : 0
+OK  GEL-1h reservation de la bague intacte apres ces tentatives : 1 active(s) pour la commande 3, 0 pour une autre
+
+OK  GEL-1i encaissement apres 60 jours de gel : AUCUNE_ERREUR
+OK  GEL-1j bague vendue a la bonne cliente, 1 facture : paid consumed factures=1
+OK  GEL-1k boutique : la bague apparait vendue : sold
+ROLLBACK
+===== GEL-2 : dernier bracelet en stock gele par un incident (commande 1), puis remboursement
+BEGIN
+INSERT 0 1
+
+UPDATE 1
+
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+psql:outils/e1c-gel-l6.sql:86: WARNING:  auto_cancel_overdue_transfers : commande 1 non annulee : INCIDENT_OPEN
+OK  GEL-2a boutique : bracelet indisponible (stock 1, reserve 1) : 1/1/0
+OK  GEL-2b autre cliente, commande par virement du bracelet : STOCK_UNAVAILABLE
+
+OK  GEL-2c remboursement de l incident apres 60 jours de gel : AUCUNE_ERREUR
+OK  GEL-2d reservation liberee, bracelet de nouveau disponible : 1/0/1
+OK  GEL-2e autre cliente peut maintenant commander le bracelet : AUCUNE_ERREUR
+ROLLBACK
+===== Etat final (doit etre identique a l etat de depart)
+OK  Z1 incidents : 0
+OK  Z2 commandes : 1=pending_transfer 2=pending_transfer 3=pending_transfer
+OK  Z3 factures et cliente 3 : 0 0
+OK  Z4 paiements suspendus : {"stripe_enabled": false, "transfer_enabled": false}

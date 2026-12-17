@@ -12,6 +12,7 @@ import { useConfigToggle } from "@/lib/configToggle";
 import SensitiveSwitch from "@/components/SensitiveSwitch"; // ZENORIA_CONFIG_C3B_V1
 import { setVatEnabled } from "@/lib/billingActions"; // ZENORIA_CONFIG_C3C_V1
 import { setPaymentMethod, TransferNotReadyError } from "@/lib/paymentActions";
+import { setProductionMode } from "@/lib/productionModeActions"; // ZENORIA_B2_BOUTON_MODE
 
 
 const TONES = { ok: "text-emerald-700", warn: "text-amber-800", crit: "text-red-600 font-medium" };
@@ -107,7 +108,8 @@ export function ConfigView({ sections, loaded, loading, error, onGo, onReload, o
                           id={it.id}
                           label={it.label}
                           checked={it.flag === true}
-                          disabled={it.flag === null}
+                          disabled={it.flag === null || it.disabled === true}
+                          description={it.description}
                           warningText={it.warningText}
                           onConfirm={(next) => onSensitiveConfirm(it.id, next)}
                         />
@@ -146,6 +148,11 @@ export default function AdminConfig({ onGo, maintenance }) {
   const handleSensitiveConfirm = async (id, next) => {
     if (id === "vat") { // ZENORIA_CONFIG_C3C_V1
       await setVatEnabled(next);
+      cfg.reload();
+      return;
+    }
+    if (id === "production_mode") { // ZENORIA_B2_BOUTON_MODE : fonction SQL admin_set_production_mode (lot B1)
+      await setProductionMode(next);
       cfg.reload();
       return;
     }

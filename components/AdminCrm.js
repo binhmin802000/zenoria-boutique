@@ -6,7 +6,7 @@ import { parseBankTransfer, BANK_TRANSFER_KEY, DEFAULT_BANK_TRANSFER, autoCancel
 // ZENORIA_ORDERS_5B5_V1 : imports regroupés en tête de fichier
 import { orderStatusInfo, formatOrderPrice, formatOrderReference } from "@/lib/orderDisplay"; // ZENORIA_ACCOUNT_STEP13_V1
 import { parisDay, parisDayDiff, addDaysToParisDay } from "@/lib/dates"; // ZENORIA_ORDER_DATES_V1
-import { isRefundable, validateRefundForm, refundErrorMessage } from "@/lib/refundActions"; // ZENORIA_ADMIN_REFUND_V1
+import { isRefundable, validateRefundForm, refundErrorMessage, refundableAmount, refundMinInstant, validateFullRefund } from "@/lib/refundActions"; // ZENORIA_MP3_5B // ZENORIA_ADMIN_REFUND_V1
 // ZENORIA_FLAGGED_5E_V1 : signalement des comptes à 3 annulations par la cliente sur 30 jours
 import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
@@ -620,6 +620,7 @@ function RefundPanel({ order, onDone }) {
   const [error, setError] = useState("");
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
+  const [bankConfirmed, setBankConfirmed] = useState(false); // ZENORIA_MP3_5B
   useEffect(() => {
     setError("");
   }, [open, date, reason]);
@@ -635,20 +636,22 @@ function RefundPanel({ order, onDone }) {
     );
   }
   if (!isRefundable(order)) return null;
-  const minDay = parisDay(order.created_at);
+  const minDay = parisDay(refundMinInstant(order)); // ZENORIA_MP3_5B : a partir de l'encaissement
+  const refundAmount = refundableAmount(order); // ZENORIA_MP3_5B : montant reellement encaisse
   const today = parisDay(new Date());
   const start = () => {
     setDate(today);
     setReason("");
+    setBankConfirmed(false);
     setError("");
     setOpen(true);
   };
   const submit = async () => {
-    const invalid = validateRefundForm({ date, minDay, today, reason });
+    const invalid = validateRefundForm({ date, minDay, today, reason }) || validateFullRefund({ amount: refundAmount, confirmed: bankConfirmed }); // ZENORIA_MP3_5B
     if (invalid) { setError(invalid); return; }
     setBusy(true);
     try {
-      const res = await supabase.rpc("admin_refund_order", { p_order_id: order.id, p_amount: Number(order.total), p_date: date, p_reason: reason.trim() });
+      const res = await supabase.rpc("admin_refund_order", { p_order_id: order.id, p_amount: refundAmount, p_date: date, p_reason: reason.trim() });
       if (res && res.error) throw res.error;
       setBusy(false);
       setOpen(false);
@@ -668,13 +671,15 @@ function RefundPanel({ order, onDone }) {
       ) : (
         <div data-testid="refund-form" className="rounded-xl bg-[#faf6f8] border border-[#eee2e5] px-3 py-3 space-y-2.5">
           <p className="rounded-lg bg-amber-50 text-amber-800 text-[12px] px-3 py-2">Le remboursement doit déjà avoir été effectué dans Stripe ou par virement. Cette action ne rembourse rien automatiquement.</p>
-          <p className="text-[13px] text-[#54434c]">Montant remboursé (total de la commande) : <strong data-testid="refund-amount">{formatOrderPrice(order.total)}</strong></p>
+          <p className="text-[13px] text-[#54434c]">Montant intégral remboursé (montant encaissé) : <strong data-testid="refund-amount">{refundAmount === null ? "indisponible" : formatOrderPrice(refundAmount)}</strong></p>
+            {refundAmount === null && <p role="alert" data-testid="refund-amount-unknown" className="rounded-lg bg-red-50 text-red-700 text-[12px] px-3 py-2">Montant encaissé inconnu : vérifiez l&apos;encaissement avant d&apos;enregistrer un remboursement.</p>}
+            <label className="flex items-start gap-2 text-[12px] text-[#54434c]"><input type="checkbox" checked={bankConfirmed} onChange={(e) => setBankConfirmed(e.target.checked)} data-testid="refund-bank-confirmed" className="mt-0.5 h-4 w-4 accent-[#8f6075]" /> Je confirme que le remboursement bancaire a déjà été effectué.</label>
           <label className="text-[12px] text-[#54434c]">Date du remboursement<br /><input type="date" value={date} min={minDay} max={today} onChange={(e) => setDate(e.target.value)} data-testid="refund-date" className={field} /></label>
           <label className="block text-[12px] text-[#54434c]">Motif (obligatoire, non visible par la cliente)<br /><textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} rows={2} data-testid="refund-reason" className="mt-1 w-full rounded-xl border border-[#eadfe4] bg-white px-3 py-2 text-[13px] outline-none focus:border-[#8f6075]" /></label>
           <p className="text-[11px] text-[#8b737e]">La commande passe en « Remboursée ». Cette action ne peut pas être annulée.</p>
           {error && <div role="alert" data-testid="refund-error" className="rounded-xl bg-red-50 text-red-600 px-3 py-2 text-xs">{error}</div>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={busy} onClick={submit} data-testid="refund-submit" className="rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-medium px-4 h-9 transition disabled:opacity-50">{busy ? "Enregistrement…" : "Confirmer le remboursement"}</button>
+            <button type="button" disabled={busy || refundAmount === null || !bankConfirmed} onClick={submit} data-testid="refund-submit" className="rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-medium px-4 h-9 transition disabled:opacity-50">{busy ? "Enregistrement…" : "Confirmer le remboursement"}</button>
             <button type="button" disabled={busy} onClick={() => setOpen(false)} data-testid="refund-back" className={secondary}>Retour</button>
           </div>
         </div>

@@ -7,6 +7,7 @@ import { parseBankTransfer, BANK_TRANSFER_KEY, DEFAULT_BANK_TRANSFER, autoCancel
 import { orderStatusInfo, formatOrderPrice, formatOrderReference } from "@/lib/orderDisplay"; // ZENORIA_ACCOUNT_STEP13_V1
 import { parisDay, parisDayDiff, addDaysToParisDay } from "@/lib/dates"; // ZENORIA_ORDER_DATES_V1
 import { isRefundable, validateRefundForm, refundErrorMessage, refundableAmount, refundMinInstant, validateFullRefund } from "@/lib/refundActions"; // ZENORIA_MP3_5B // ZENORIA_ADMIN_REFUND_V1
+import { relistableLines, buildRelistItems, relistErrorMessage } from "@/lib/relistActions"; // ZENORIA_MP3_5C_PART2
 // ZENORIA_FLAGGED_5E_V1 : signalement des comptes à 3 annulations par la cliente sur 30 jours
 import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
@@ -614,6 +615,88 @@ function TransferPanel({ order, history, onDone, graceDays }) {
 // ZENORIA_ADMIN_REFUND_V1 : enregistrer un remboursement DEJA EFFECTUE (dans Stripe ou par virement).
 // Appelle admin_refund_order (controles is_admin, statut, date, montant, motif) ; aucun appel a Stripe.
 // Remboursement total uniquement. La remise en vente de la piece se fait ensuite depuis la fiche du bijou.
+// ZENORIA_MP3_5C_PART2 : remise en vente depuis CRM > Commandes (individuelle ou globale).
+// Lecture : admin_relist_status ; action : admin_relist_items. Aucune remise en vente automatique.
+// Le bloc reste affiche tant qu'il reste des exemplaires a remettre en vente (decision Q-MP3-11).
+function RelistPanel({ order, items, onDone }) {
+  const [status, setStatus] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [qty, setQty] = useState({});
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  const refunded = order.status === "refunded";
+  const reload = useCallback(async () => {
+    setLoadError("");
+    const res = await supabase.rpc("admin_relist_status", { p_order_id: order.id });
+    if (res.error) { setStatus(null); setLoadError(relistErrorMessage(res.error)); return; }
+    setStatus(res.data || null);
+  }, [order.id]);
+  useEffect(() => { if (refunded) reload(); }, [refunded, reload]);
+  if (!refunded) return null;
+  const lines = relistableLines(status);
+  const nameOf = (pid) => ((items || []).find((it) => Number(it.product_id) === Number(pid)) || {}).product_name || "Bijou #" + pid;
+  const run = async (selection) => {
+    if (busyRef.current) return;
+    setError("");
+    if (!checked) { setError("Confirmez d'abord le contrôle physique des bijoux."); return; }
+    let items = null;
+    if (selection) {
+      const built = buildRelistItems(status, selection);
+      if (!built.ok) { setError(relistErrorMessage(built.code)); return; }
+      items = built.items;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const res = await supabase.rpc("admin_relist_items", { p_order_id: order.id, p_items: items, p_note: null });
+      if (res.error) throw res.error;
+      const r = res.data || {};
+      setChecked(false);
+      setQty({});
+      await reload();
+      onDone("Remise en vente enregistrée : " + (r.pieces_relisted || 0) + " pièce(s) unique(s), " + (r.stock_qty_relisted || 0) + " exemplaire(s).");
+    } catch (e) {
+      setError(relistErrorMessage(e));
+      await reload();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+  const primary = "rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white text-xs font-medium px-4 h-9 transition disabled:opacity-50 disabled:cursor-not-allowed";
+  return (
+    <div data-testid="relist-panel" className="mb-4 rounded-xl bg-white border border-[#eee2e5] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <div className="text-xs font-medium text-[#8b737e]">Remise en vente</div>
+        {lines.length > 0 && <span data-testid="relist-pending-badge" className="rounded-full bg-[#8f6075] text-white px-2.5 py-0.5 text-[11px]">À remettre en vente</span>}
+      </div>
+      {loadError && <div role="alert" className="rounded-xl bg-red-50 text-red-600 px-3 py-2 text-xs">{loadError} <button type="button" onClick={reload} className="underline">Réessayer</button></div>}
+      {!loadError && status === null && <p className="text-[12px] text-[#8b737e]">Chargement…</p>}
+      {!loadError && status !== null && lines.length === 0 && <p data-testid="relist-none" className="text-[12px] text-[#8b737e]">Tous les bijoux de cette commande ont été remis en vente.</p>}
+      {lines.length > 0 && (
+        <>
+          <ul className="space-y-2 mb-3">
+            {lines.map((l) => {
+              const v = qty[l.product_id] ?? String(l.remaining);
+              return (
+                <li key={l.product_id} data-testid="relist-line" className="flex flex-wrap items-center gap-2 text-[13px] text-[#54434c]">
+                  <span className="min-w-0 flex-1">{nameOf(l.product_id)}{l.is_unique ? " (pièce unique)" : ""} · acheté(s) {l.purchased}, remis {l.relisted}, <b>restant(s) {l.remaining}</b></span>
+                  {!l.is_unique && <input type="number" min={1} max={l.remaining} step={1} value={v} onChange={(e) => setQty((q) => ({ ...q, [l.product_id]: e.target.value }))} aria-label={"Quantité à remettre en vente : " + nameOf(l.product_id)} data-testid="relist-qty" className="w-20 rounded-full border border-[#eadfe4] bg-white px-3 h-8 text-[13px]" />}
+                  <button type="button" disabled={busy || !checked} onClick={() => run([{ product_id: l.product_id, qty: l.is_unique ? 1 : Number(v) }])} data-testid="relist-line-submit" className={primary}>Remettre en vente</button>
+                </li>
+              );
+            })}
+          </ul>
+          <label className="flex items-start gap-2 text-[12px] text-[#54434c] mb-2"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-testid="relist-checked" className="mt-0.5 h-4 w-4 accent-[#8f6075]" /> Je confirme avoir contrôlé physiquement les bijoux concernés et qu&apos;ils peuvent être remis en vente.</label>
+          <button type="button" disabled={busy || !checked} onClick={() => run(null)} data-testid="relist-all" className={primary}>{busy ? "Enregistrement…" : "Tout remettre en vente"}</button>
+          {error && <div role="alert" data-testid="relist-error" className="mt-2 rounded-xl bg-red-50 text-red-600 px-3 py-2 text-xs">{error}</div>}
+        </>
+      )}
+    </div>
+  );
+}
 function RefundPanel({ order, onDone }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -631,7 +714,7 @@ function RefundPanel({ order, onDone }) {
         {order.refunded_amount != null && <> : {formatOrderPrice(order.refunded_amount)}</>}
         {order.refunded_at && <> le {formatDateOnly(order.refunded_at)}</>}.
         {order.refund_reason && <span className="block text-[12px] mt-1">Motif : {order.refund_reason}</span>}
-        <span className="block text-[11px] text-[#8b737e] mt-1">Pour remettre une pièce unique en vente, ouvrez sa fiche dans Produits.</span>
+        <span className="block text-[11px] text-[#8b737e] mt-1">Remise en vente : bloc ci-dessous, ou fiche du bijou dans Produits.</span>
       </div>
     );
   }
@@ -1380,6 +1463,7 @@ export function AdminOrders() {
                       )}
                       <TransferPanel order={o} history={statusHistoryByOrder[o.id]} graceDays={graceDays} onDone={(msg) => { setAdminNotice(msg); load(); }} />
                       <RefundPanel order={o} onDone={(msg) => { setAdminNotice(msg); load(); }} /> {/* ZENORIA_ADMIN_REFUND_V1 */}
+                      <RelistPanel order={o} items={itemsByOrder[o.id]} onDone={(msg) => { setAdminNotice(msg); load(); }} /> {/* ZENORIA_MP3_5C_PART2 */}
                       {/* ShippingPanel : transporteur, numéro de suivi, actions d'expédition */}
                       {/* ZENORIA_ORDER_JOURNAL_V1 : le bloc Expédition n'a pas de sens sur une commande annulée */}
                       {o.status !== "cancelled" && (

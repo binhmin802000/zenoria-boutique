@@ -5,7 +5,7 @@ import React from "react";
 import { RefreshCw } from "lucide-react";
 import { formatOrderPrice } from "@/lib/orderDisplay";
 import { formatAutoCancel } from "@/lib/paymentSettings";
-import { COUNT_TEST_DATA, RGPD_LEGAL_DAYS, RGPD_ALERT_DAYS, setOrdersHandoff } from "@/lib/adminCounters";
+import { RGPD_LEGAL_DAYS, RGPD_ALERT_DAYS, setOrdersHandoff } from "@/lib/adminCounters";
 
 function Tile({ testId, value, label, sub, tone, zero, zeroText, onClick, loaded }) {
   const border = tone === "red" ? "border-l-red-500" : tone === "amber" ? "border-l-amber-500" : "border-l-[#d9c5cc]";
@@ -38,7 +38,7 @@ function Figure({ value, label, testId }) {
 export default function AdminHome({ counters, onGo, onOpenStock }) { // ZENORIA_HOME_5D2_V1
   const c = counters;
   const loaded = c.loaded;
-  const goOrders = (filter, includeTest = COUNT_TEST_DATA) => {
+  const goOrders = (filter, includeTest = c.includeTest !== false) => { // ZENORIA_O2_COMPTEURS_MODE : même règle que les chiffres
     setOrdersHandoff({ filter, includeTest });
     onGo("crm", "commandes");
   };
@@ -173,7 +173,12 @@ export default function AdminHome({ counters, onGo, onOpenStock }) { // ZENORIA_
       </div>
       <p className="text-[11px] leading-4 text-[#8b737e]">
         Chiffre d&apos;affaires à la date d&apos;encaissement (jour de Paris).
-        {COUNT_TEST_DATA ? " Les commandes de test sont comprises dans tous ces chiffres, tant que la purge des données de test n'est pas faite." : ""}
+        {/* ZENORIA_O2_COMPTEURS_MODE */}
+        {!loaded ? "" : c.productionMode === true
+          ? " Mode Production : les commandes et avis de test ne sont pas comptés."
+          : c.productionMode === false
+            ? " Mode Test : les commandes et avis de test sont compris dans tous ces chiffres."
+            : " Mode Production illisible : toutes les commandes sont comptées, test compris."}
       </p>
     </div>
   );

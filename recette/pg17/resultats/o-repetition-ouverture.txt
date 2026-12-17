@@ -1,0 +1,52 @@
+# Repetition complete de l'ouverture (O1, O1b, O3) - execution du 2026-12-17 18:30 sur PostgreSQL 17 (recette locale, copie jetable zenoria_rep)
+# Commande : bash recette/pg17/o-repetition-ouverture.sh
+scripts : O1/O1b depuis lot-o1-purge-factures-test (8b152cb), O3 depuis lot-o3-bascule-production (6b9d605)
+== Copie jetable
+zenoria_rep creee depuis zenoria_recette
+== Etat de depart fictif, a l'image de la production (mode Test, virement actif, carte coupee)
+OK  D1 commandes/factures/avis/demandes RGPD/favoris : 30/29/2/2/2
+OK  D2 mode et paiements : {"enabled": false} {"stripe_enabled": false, "transfer_enabled": true}
+== [A] Fenetre de maintenance
+OK  A1 virement coupe (interrupteur admin) : {"stripe_enabled": false, "transfer_enabled": false}
+OK  A2 liste du stock (a conserver) : Bague fictive (piece unique)|piece unique|t|1|0||redevient disponible Bracelet fictif (stock 5)|normal|t|3|2|5|a verifier
+OK  A3 O1 purge des factures de test : rc=0
+OK  A4 O1 controle : O1_PURGE_OK|29|0|0
+OK  A5 O1b purge des donnees de test : rc=0
+OK  A6 O1b controle : O1B_PURGE_OK|30|2|2|0|t|3|2|4
+OK  A7 stock corrige a la main (bracelet), bague disponible : 5 available
+OK  A8 O3 bascule en Production : rc=0
+OK  A9 O3 controle : O3_PRODUCTION_OK|t|t|f|t|t|t|t|t
+OK  A10 virement reactive = OUVERTURE : {"stripe_enabled": false, "transfer_enabled": true}
+OK  A11 carte refusee en Production : CARD_REQUIRES_STRIPE_PRODUCTION
+OK  A12 comptes, favoris et catalogue conserves : 3/2/4
+== Retour arriere complet (ordre inverse : O3, O1b, O1)
+OK  X1 virement coupe : {"stripe_enabled": false, "transfer_enabled": false}
+OK  X2 O3 retour en mode Test : rc=0
+OK  X3 O1b retour arriere : rc=0
+OK  X4 O1 retour arriere : rc=0
+OK  X5 donnees identiques a l'etat de depart (9 tables) :  9988b110 46c4ffa5 0fd63360 28c1e971 03fb8849 cc537618 6b5846c8 dda1d5f6 3d934f3f
+OK  X6 comptages identiques, numerotation reprise apres 50 : 30/29/2/2/2 51
+OK  X7 mode Test, sauvegardes supprimees, verrou toujours present : {"enabled": false} true 1
+OK  X8 stock : la correction manuelle n'est pas annulee (a reverifier) : 5
+== [B] Fenetre de maintenance
+OK  B1 virement coupe (interrupteur admin) : {"stripe_enabled": false, "transfer_enabled": false}
+OK  B2 liste du stock (a conserver) : Bague fictive (piece unique)|piece unique|t|1|0||redevient disponible Bracelet fictif (stock 5)|normal|t|3|2|5|a verifier
+OK  B3 O1 purge des factures de test : rc=0
+OK  B4 O1 controle : O1_PURGE_OK|29|0|0
+OK  B5 O1b purge des donnees de test : rc=0
+OK  B6 O1b controle : O1B_PURGE_OK|30|2|2|0|t|3|2|4
+OK  B7 stock corrige a la main (bracelet), bague disponible : 5 available
+OK  B8 O3 bascule en Production : rc=0
+OK  B9 O3 controle : O3_PRODUCTION_OK|t|t|f|t|t|t|t|t
+OK  B10 virement reactive = OUVERTURE : {"stripe_enabled": false, "transfer_enabled": true}
+OK  B11 carte refusee en Production : CARD_REQUIRES_STRIPE_PRODUCTION
+OK  B12 comptes, favoris et catalogue conserves : 3/2/4
+== Premiere vraie commande (copie jetable)
+OK  P1 premiere commande = n 1, reelle, en attente de virement : 1 pending_transfer is_test=false
+OK  P2 coordonnees reelles remises a la cliente : ok false true
+OK  P3 bague (piece unique redevenue disponible) reservee : reserved
+OK  P4 reception confirmee : facture : FA-2026-12-00001
+OK  P5 compteurs de factures (reel 1, test inchange 29) : false=1,true=29
+== Nettoyage
+zenoria_rep supprimee
+== Bilan : 39 OK / 0 KO

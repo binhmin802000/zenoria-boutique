@@ -1,0 +1,53 @@
+# O3 bascule en mode Production et verrou carte - execution du 2026-12-17 18:23 sur PostgreSQL 17 (recette locale, copie jetable zenoria_o3)
+# Commande : bash recette/pg17/o3-bascule-production.sh
+== Copie jetable
+zenoria_o3 creee depuis zenoria_recette
+== Donnees fictives
+OK  F1 reglages fictifs (mode, paiements, test conforme) : {"enabled": false} {"stripe_enabled": false, "transfer_enabled": false}
+== Refus de la bascule (aucun effet)
+OK  T01 commandes en attente presentes : rc=3 O3_PENDING_ORDERS
+OK  T02 virement actif : rc=3 O3_PAYMENTS_NOT_SUSPENDED
+OK  T03 carte active : rc=3 O3_PAYMENTS_NOT_SUSPENDED
+OK  T04 ancienne facture de test FA- (O1 pas fait) : rc=3 O3_LEGACY_TEST_INVOICES
+OK  T05 IBAN reel invalide : rc=3 O3_BANK_NOT_READY
+OK  T06 IBAN reel = IBAN fictif : rc=3 O3_BANK_NOT_READY
+OK  T07 beneficiaire vide : rc=3 O3_BANK_NOT_READY
+OK  T08 coordonnees fictives absentes : rc=3 O3_TEST_BANK_INVALID
+OK  T09 SIRET vide : rc=3 O3_SELLER_INCOMPLETE
+OK  T10 protection MP2 absente : rc=3 O3_PROTECTIONS_MISSING
+OK  T11 deja en Production : rc=3 O3_MODE_NOT_OFF
+OK  T12 refus sans effet (reglages identiques, pas de verrou) : 3963c9d9fa6fa06fe9040bd0afcf280c 0
+== Bascule
+OK  T13 bascule executee : rc=0
+OK  T14 controle apres bascule : O3_PRODUCTION_OK|t|t|f|t|t|t|t|t
+OK  T15 bascule journalisee (cle production_mode) : t
+OK  T16 seconde bascule refusee : rc=3 O3_MODE_NOT_OFF
+== Verrou carte en mode Production
+OK  T17 activer la carte (interrupteur admin) : ERREUR CARD_REQUIRES_STRIPE_PRODUCTION
+OK  T18 activer la carte (ecriture directe, upsert du navigateur) : ERREUR CARD_REQUIRES_STRIPE_PRODUCTION
+OK  T19 supprimer le reglage des moyens de paiement : ERREUR SETTING_REQUIRED
+OK  T20 supprimer le mode Production : ERREUR SETTING_REQUIRED
+OK  T21 renommer le reglage des moyens de paiement : ERREUR SETTING_REQUIRED
+OK  T22 autres reglages modifiables (livraison) : shipping
+OK  T23 activer le virement (autorise, coordonnees reelles valides) : {"stripe_enabled": false, "transfer_enabled": true}
+== Parcours reel par virement (copie jetable)
+OK  T24 commande qui se dit test refusee : ERREUR PRODUCTION_MODE_CHANGED
+OK  T25 commande reelle creee : pending_transfer is_test=false
+OK  T26 coordonnees remises au client = coordonnees reelles : ok false true ZENORIA FICTIVE
+OK  T27 reception confirmee : premiere facture reelle : FA-2026-12-00001
+OK  T28 classement de la commande non modifiable : ERREUR IS_TEST_IMMUTABLE
+== Retour en mode Test
+OK  T29 retour refuse si paiements actifs : rc=3 O3_PAYMENTS_NOT_SUSPENDED
+OK  T30 retour en mode Test execute : rc=0
+OK  T31 commande et facture reelles inchangees : false paid true
+OK  T32 mode Test : carte activable (cle de test) : {"stripe_enabled": true, "transfer_enabled": false}
+OK  T33 mode Test : passer en Production avec la carte active refuse : ERREUR CARD_REQUIRES_STRIPE_PRODUCTION
+OK  T34 mode Test : suppression toujours refusee : ERREUR SETTING_REQUIRED
+== Retrait du verrou (incident seulement)
+OK  T35 retrait refuse en mode Production : rc=3 O3_MODE_NOT_OFF
+OK  T36 retrait du verrou en mode Test : rc=0
+OK  T37 verrou et fonction supprimes : 0/0
+OK  T38 nouvelle bascule possible apres retrait (verrou reinstalle) : rc=0 1
+== Nettoyage
+zenoria_o3 supprimee
+== Bilan : 39 OK / 0 KO

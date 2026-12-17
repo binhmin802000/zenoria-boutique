@@ -1,0 +1,37 @@
+# O1b purge des donnees de test - execution du 2026-12-17 17:36 sur PostgreSQL 17 (recette locale, copie jetable zenoria_o1b)
+# Commande : bash recette/pg17/o1b-purge-donnees-test.sh
+== Copie jetable
+zenoria_o1b creee depuis zenoria_recette
+== Donnees fictives
+OK  F1 commandes / avis / demandes RGPD / favoris : 4/2/2/2
+== Liste du stock (lecture seule)
+OK  S1 liste du stock : 1|Bague fictive (piece unique)|piece unique|t|1|0||redevient disponible 2|Bracelet fictif (stock 5)|normal|t|3|2|5|a verifier
+== Refus (aucun effet)
+OK  T01 refus si virement actif : rc=3 O1B_PAYMENTS_NOT_SUSPENDED
+OK  T02 refus si mode Production ON : rc=3 O1B_MODE_NOT_OFF
+OK  T03 refus si O1 pas fait (facture presente) : rc=3 O1B_INVOICES_PRESENT
+OK  T04 refus si commande reelle : rc=3 O1B_REAL_ORDERS_PRESENT
+OK  T05 refus si avis reel : rc=3 O1B_REAL_REVIEWS_PRESENT
+OK  T06 refus si incident d'encaissement : rc=3 O1B_INCIDENTS_PRESENT
+OK  T07 refus sans effet (10 tables identiques, pas de sauvegarde) : tttttttttt t
+== Purge
+OK  T08 purge executee : rc=0
+OK  T09 controle apres purge : O1B_PURGE_OK|4|2|2|0|t|3|2|4
+OK  T10 sauvegarde identique (8 tables) : tttttttt
+OK  T11 conserves : produits et stock, favoris, comptes : ttt
+OK  T12 pieces uniques de nouveau disponibles : 1=available,3=available
+OK  T13 sauvegarde invisible pour anon et authenticated : f
+OK  T14 seconde purge refusee : rc=3 O1B_ALREADY_APPLIED
+== Retour arriere
+OK  T15 retour refuse si une commande a ete creee depuis : rc=3 O1B_ROLLBACK_NEW_ORDERS
+OK  T16 retour arriere execute : rc=0
+OK  T17 donnees restaurees a l'identique (10 tables), sauvegarde supprimee : tttttttttt t
+OK  T18 numerotation reprise apres le plus grand numero : 22
+OK  T19 bague de nouveau vendue apres retour : sold
+OK  T20 retour sans sauvegarde refuse : rc=3 O1B_BACKUP_MISSING
+== Nouvelle purge puis premiere commande
+OK  T21 purge apres retour arriere : rc=0
+OK  T22 premiere commande creee = n 1 : 1
+== Nettoyage
+zenoria_o1b supprimee
+== Bilan : 24 OK / 0 KO

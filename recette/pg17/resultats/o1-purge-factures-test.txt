@@ -1,0 +1,35 @@
+# O1 purge des factures de test - execution du 2026-12-17 17:11 sur PostgreSQL 17 (recette locale, copie jetable zenoria_o1)
+# Commande : bash recette/pg17/o1-purge-factures-test.sh
+== Copie jetable
+zenoria_o1 creee depuis zenoria_recette
+== Donnees fictives (situation de production reproduite)
+OK  F1 factures test / dont anciennes FA- : 29/28
+    compteurs : 2026 reel=0, 2026 test=29
+== Avant purge
+OK  T01 facture reelle bloquee par les anciennes FA- : ERREUR LEGACY_TEST_INVOICES_PRESENT
+OK  T02 purge refusee si virement actif : rc=3 O1_PAYMENTS_NOT_SUSPENDED
+OK  T03 purge refusee si mode Production ON : rc=3 O1_MODE_NOT_OFF
+OK  T04 purge refusee si une commande reelle existe : rc=3 O1_REAL_ORDERS_PRESENT
+OK  T05 purge refusee si une facture reelle existe : rc=3 O1_REAL_INVOICES_PRESENT
+OK  T06 refus sans effet (factures, sauvegarde, reglages) : 29 true {"stripe_enabled": false, "transfer_enabled": false}
+== Purge
+OK  T07 purge executee : rc=0
+OK  T08 controle apres purge : O1_PURGE_OK|29|0|0
+OK  T09 sauvegarde identique aux factures d'origine : t
+OK  T10 commandes et compteurs inchanges : 32 / 2026 reel=0, 2026 test=29
+OK  T11 sauvegarde invisible pour anon et authenticated : f
+OK  T12 seconde purge refusee : rc=3 O1_ALREADY_APPLIED
+== Apres purge (essais annules)
+OK  T13 facture reelle possible, premier numero : FA-2026-12-00001
+OK  T14 facture test d'une ancienne commande : suite du compteur test : TEST-FA-2026-12-00030
+OK  T15 essais sans trace : 0 / 2026 reel=0, 2026 test=29
+== Retour arriere
+OK  T16 retour refuse si conflit avec une facture recreee : rc=3 O1_ROLLBACK_CONFLICT
+OK  T17 retour arriere execute : rc=0
+OK  T18 factures restaurees a l'identique, sauvegarde supprimee : t
+OK  T19 compteurs inchanges apres retour : 2026 reel=0, 2026 test=29
+OK  T20 blocage de nouveau present apres retour : ERREUR LEGACY_TEST_INVOICES_PRESENT
+OK  T21 retour sans sauvegarde refuse : rc=3 O1_BACKUP_MISSING
+== Nettoyage
+zenoria_o1 supprimee
+== Bilan : 22 OK / 0 KO

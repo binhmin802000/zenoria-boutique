@@ -1,0 +1,59 @@
+== Copie jetable
+zenoria_b1 creee depuis zenoria_recette
+== Donnees fictives
+OK  F1 reglages de depart (mode Test, paiements coupes) : false {"stripe_enabled": false, "transfer_enabled": false}
+== Installation
+OK  I01 installation refusee sans le verrou O3 : rc=3 B1_O3_MISSING
+OK  I02 prerequis : O3 applique (mode Production) : rc=0 true
+OK  I03 installation B1 : rc=0
+OK  I04 controle B1 : B1_BUTTON_OK|t|t|t|t|t|t|true
+OK  I05 seconde installation refusee : rc=3 B1_ALREADY_APPLIED
+OK  I06 aucun reglage modifie par l'installation : true {"stripe_enabled": false, "transfer_enabled": false}
+== Droits
+OK  D01 visiteur (role anon) : appel refuse par PostgreSQL : refuse
+OK  D02 visiteur (role anon) : pas de droit d'execution : f
+OK  D03 compte connecte non admin (cliente) refuse : ERREUR MODE_FORBIDDEN
+OK  D04 sans identite (aucun jeton) refuse : ERREUR MODE_FORBIDDEN
+== Depuis le mode Production
+OK  P01 meme mode demande : ERREUR MODE_UNCHANGED
+OK  P02 valeur absente (NULL) : ERREUR MODE_INVALID
+OK  P03 virement actif : retour en Test refuse : ERREUR MODE_PAYMENTS_NOT_SUSPENDED
+OK  P04 vraie commande en attente creee : pending_transfer is_test=false
+OK  P05 retour en mode Test avec une vraie commande en attente (autorise) : {"enabled": false}
+OK  P06 mode effectivement Test : false
+OK  P07 journal : une ligne, auteur admin : 1 false 00000000-0000-4000-8000-00000000a001 admin@recette.invalid
+OK  P08 la vraie commande garde sa nature et les vraies coordonnees : f ok false true
+== Depuis le mode Test : refus du passage en Production (aucun effet)
+OK  T01 commande en attente presente : ERREUR MODE_PENDING_ORDERS
+OK  T01b annulation de la commande en attente (fonction admin) : t cancelled
+OK  T02 carte active (mode Test) : ERREUR MODE_PAYMENTS_NOT_SUSPENDED
+OK  T03 virement actif (mode Test) : ERREUR MODE_PAYMENTS_NOT_SUSPENDED
+OK  T04 ancienne facture de test FA- : ERREUR MODE_LEGACY_TEST_INVOICES
+OK  T05 IBAN reel invalide : ERREUR MODE_BANK_NOT_READY
+OK  T06 IBAN reel = IBAN fictif : ERREUR MODE_BANK_NOT_READY
+OK  T07 delai de paiement 0 jour (deja refuse par une contrainte de la base) : refuse_par_la_base
+OK  T08 delai de grace 31 jours (deja refuse par une contrainte de la base) : refuse_par_la_base
+OK  T09 coordonnees fictives absentes : ERREUR MODE_TEST_BANK_INVALID
+OK  T10 SIRET vide : ERREUR MODE_SELLER_INCOMPLETE
+OK  T11 protection MP2 desactivee : ERREUR MODE_PROTECTIONS_MISSING
+OK  T12 verrou carte O3 desactive : ERREUR MODE_PROTECTIONS_MISSING
+OK  T13 reglage du mode illisible (deja refuse par une contrainte de la base) : refuse_par_la_base
+OK  T14 meme mode demande : ERREUR MODE_UNCHANGED
+OK  T15 refus sans effet (reglages identiques, mode Test) : 3963c9d9fa6fa06fe9040bd0afcf280c false
+== Passage en Production par le bouton
+OK  B01 passage en Production : {"enabled": true}
+OK  B02 controle O3 identique a la bascule par script : O3_PRODUCTION_OK|t|t|f|t|t|t|t|t
+OK  B03 journal : passage en Production par l'admin : true 00000000-0000-4000-8000-00000000a001
+OK  B04 carte toujours verrouillee en Production : ERREUR CARD_REQUIRES_STRIPE_PRODUCTION
+OK  B05 virement reactivable apres la bascule : {"stripe_enabled": false, "transfer_enabled": true}
+OK  B06 nouvelle commande = commande reelle : f
+OK  B07 virement actif : bascule refusee : ERREUR MODE_PAYMENTS_NOT_SUSPENDED
+== Retour arriere B1
+OK  R01 retour arriere execute : rc=0
+OK  R02 fonction supprimee, mode et verrou inchanges : t true 1
+OK  R03 controle B1 apres retour arriere : B1_BUTTON_KO|f
+OK  R04 second retour arriere refuse : rc=3 B1_NOT_APPLIED
+OK  R05 reinstallation possible : rc=0 B1_BUTTON_OK
+== Nettoyage
+zenoria_b1 supprimee
+== Bilan : 47 OK / 0 KO

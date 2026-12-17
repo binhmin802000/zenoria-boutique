@@ -1048,13 +1048,13 @@ export default function AdminPage() {
                           >
                             <TabIcon size={14} className="shrink-0" /> <span className="truncate">{t.label}</span>
                             {/* ZENORIA_HOME_5D_V1 : compteurs des onglets Commandes, Avis et Comptes */}
-                            {t.id === "commandes" && counters.orders.menu > 0 && (
+                            {t.id === "commandes" && (counters.orders.menu > 0 || (counters.loaded && !counters.orders.incidentsKnown)) && ( /* ZENORIA_L6_COMPTEURS */
                               <span
                                 data-testid="orders-menu-badge"
-                                className={"min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-medium flex items-center justify-center shrink-0 " + (counters.orders.alert > 0 ? "bg-red-600" : "bg-[#8f6075]")}
-                                aria-label={counters.orders.menu + " commande(s) à traiter"}
+                                className={"min-w-[18px] h-[18px] px-1 rounded-full text-white text-[10px] font-medium flex items-center justify-center shrink-0 " + ((counters.orders.alert > 0 || counters.orders.incidents > 0 || !counters.orders.incidentsKnown) ? "bg-red-600" /* ZENORIA_MP3_5E // ZENORIA_L6_COMPTEURS */ : "bg-[#8f6075]")}
+                                aria-label={counters.orders.incidentsKnown ? counters.orders.menu + " commande(s) à traiter" : counters.orders.menu + " commande(s) à traiter, état des incidents d'encaissement inconnu"}
                               >
-                                {counters.orders.menu}
+                                {counters.orders.incidentsKnown || counters.orders.menu > 0 ? counters.orders.menu : ""}{!counters.orders.incidentsKnown && "!"}
                               </span>
                             )}
                             {t.id === "avis" && counters.reviews.pending > 0 && (
@@ -1334,7 +1334,7 @@ export default function AdminPage() {
 
         {tab === "comptes" && <CrmAccounts />}
 
-        {tab === "commandes" && <AdminOrders />}
+        {tab === "commandes" && <AdminOrders onIncidentChanged={counters.reload} />} {/* ZENORIA_L6_COMPTEURS : compteurs relus apres une action d'incident */}
 
         {tab === "avis" && <AdminReviews />}
 

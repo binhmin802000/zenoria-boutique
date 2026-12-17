@@ -8,6 +8,7 @@ import { orderStatusInfo, formatOrderPrice, formatOrderReference } from "@/lib/o
 import { parisDay, parisDayDiff, addDaysToParisDay } from "@/lib/dates"; // ZENORIA_ORDER_DATES_V1
 import { isRefundable, validateRefundForm, refundErrorMessage, refundableAmount, refundMinInstant, validateFullRefund } from "@/lib/refundActions"; // ZENORIA_MP3_5B // ZENORIA_ADMIN_REFUND_V1
 import { relistableLines, buildRelistItems, relistErrorMessage } from "@/lib/relistActions"; // ZENORIA_MP3_5C_PART2
+import { INCIDENT_REASONS, reasonsFor, canOpenIncident, parseIncidentAmount, validateIncidentForm, validateIncidentRefund, openIncidentFor, incidentErrorMessage, incidentsLoadResult, incidentActionsBlocked } from "@/lib/incidentActions"; // ZENORIA_MP3_5E // ZENORIA_L6_ETAT_INCONNU
 // ZENORIA_FLAGGED_5E_V1 : signalement des comptes à 3 annulations par la cliente sur 30 jours
 import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
@@ -423,6 +424,7 @@ function transferErrorMessage(err, kind) {
   if (/INVALID_REASON/.test(msg)) return "Choisissez un motif.";
   if (/NOTE_REQUIRED/.test(msg)) return kind === "cancel" ? "Pour le motif « Autre », une note est obligatoire." : "Le montant reçu diffère du total : une note est obligatoire.";
   if (/PIECE_CONFLICT/.test(msg)) return "Une pièce unique de cette commande est déjà vendue ou réservée par une autre commande : l'encaissement ne peut pas être confirmé. Remboursez le virement ou contactez la cliente.";
+  if (/STOCK_INSUFFICIENT|PIECE_UNAVAILABLE|INCIDENT_OPEN/.test(msg)) return incidentErrorMessage(msg) + " Si le virement est arrivé, utilisez le bloc « Incident d'encaissement » ci-dessous."; // ZENORIA_MP3_5E
   return "Action impossible pour le moment. Réessayez dans un instant.";
 }
 // ZENORIA_ORDER_DATES_V1 : l'échéance s'apprécie en JOURS CALENDAIRES de Paris (et non en blocs de 24 h).
@@ -618,6 +620,135 @@ function TransferPanel({ order, history, onDone, graceDays }) {
 // ZENORIA_MP3_5C_PART2 : remise en vente depuis CRM > Commandes (individuelle ou globale).
 // Lecture : admin_relist_status ; action : admin_relist_items. Aucune remise en vente automatique.
 // Le bloc reste affiche tant qu'il reste des exemplaires a remettre en vente (decision Q-MP3-11).
+// ZENORIA_MP3_5E : incident d'encaissement (virement recu qui ne peut pas etre encaisse normalement).
+// Ouverture : admin_open_payment_incident ; resolution : admin_resolve_incident_refund ou admin_resolve_incident_confirm.
+// Tant qu'un incident est ouvert, la base bloque annulations et confirmation normale (garde-fou MP3-5d).
+function IncidentPanel({ order, incident, onDone }) {
+  const [mode, setMode] = useState(null); // null | "open" | "refund" | "confirm"
+  const [reason, setReason] = useState("");
+  const [amount, setAmount] = useState("");
+  const [received, setReceived] = useState("");
+  const [note, setNote] = useState("");
+  const [refundDate, setRefundDate] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [checked, setChecked] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const busyRef = useRef(false);
+  useEffect(() => { setError(""); }, [mode, reason, amount, received, note, refundDate, refundReason, checked]);
+  if (order.payment_method !== "transfer") return null;
+  const reasons = reasonsFor(order);
+  if (!incident && !canOpenIncident(order, incident)) return null;
+  const today = parisDay(new Date());
+  const minDay = parisDay(order.created_at);
+  const open = (m) => {
+    setChecked(false);
+    if (m === "open") { setReason(reasons[0] || ""); setAmount(String(order.total).replace(".", ",")); setReceived(today); setNote(""); }
+    if (m === "refund") { setRefundDate(today); setRefundReason(""); }
+    setMode(m);
+  };
+  const run = async (call, okMessage) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const res = await call();
+      if (res && res.error) throw res.error;
+      setMode(null);
+      onDone(okMessage);
+    } catch (e) {
+      setError(incidentErrorMessage(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+  const submitOpen = () => {
+    const parsed = parseIncidentAmount(amount);
+    const invalid = validateIncidentForm({ order, amount: parsed, receivedOn: received, minDay, today, reason, note });
+    if (invalid) { setError(invalid); return; }
+    run(() => supabase.rpc("admin_open_payment_incident", { p_order_id: order.id, p_amount: parsed, p_received_on: received, p_reason: reason, p_note: note.trim() || null }),
+      "Incident enregistré : le virement reçu est conservé. Aucune facture n'est créée tant que l'incident n'est pas résolu.");
+  };
+  const submitRefund = () => {
+    const invalid = validateIncidentRefund({ date: refundDate, minDay: incident.received_on, today, reason: refundReason, confirmed: checked });
+    if (invalid) { setError(invalid); return; }
+    run(() => supabase.rpc("admin_resolve_incident_refund", { p_incident_id: incident.id, p_date: refundDate, p_reason: refundReason.trim() }),
+      "Incident résolu : le remboursement du virement est enregistré.");
+  };
+  const submitConfirm = () => {
+    if (!checked) { setError("Confirmez d'abord la vérification de la disponibilité des bijoux."); return; }
+    run(() => supabase.rpc("admin_resolve_incident_confirm", { p_incident_id: incident.id }),
+      order.status === "cancelled" ? "Commande réactivée et encaissement confirmé : la facture est créée." : "Encaissement confirmé : la facture est créée.");
+  };
+  const field = "rounded-full border border-[#eadfe4] bg-white px-3 h-9 text-[13px] outline-none focus:border-[#8f6075]";
+  const primary = "rounded-full bg-[#8f6075] hover:bg-[#71485b] text-white text-xs font-medium px-4 h-9 transition disabled:opacity-50 disabled:cursor-not-allowed";
+  const secondary = "rounded-full border border-[#8f6075] text-[#8f6075] hover:bg-[#f5edf1] text-xs font-medium px-4 h-9 transition disabled:opacity-50 disabled:cursor-not-allowed";
+  const danger = "rounded-full border border-red-300 text-red-700 hover:bg-red-50 text-xs font-medium px-4 h-9 transition disabled:opacity-50 disabled:cursor-not-allowed";
+  const back = <button type="button" disabled={busy} onClick={() => setMode(null)} className={secondary}>Retour</button>;
+  return (
+    <div data-testid="incident-panel" className={"mb-4 rounded-xl border px-4 py-3.5 " + (incident ? "bg-red-50/40 border-red-200" : "bg-white border-[#eee2e5]")}>
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <div className="text-xs font-medium text-[#8b737e]">Incident d&apos;encaissement</div>
+        {incident && <span data-testid="incident-open-badge" className="rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[11px]">Incident ouvert</span>}
+      </div>
+      {!incident && mode === null && (
+        <>
+          <p className="text-[12px] text-[#54434c] mb-2">Un virement est arrivé mais la commande ne peut pas être encaissée normalement ({order.status === "cancelled" ? "commande annulée" : "stock ou pièce indisponible"}) ? Enregistrez-le ici : il ne sera jamais perdu.</p>
+          <button type="button" onClick={() => open("open")} data-testid="incident-open-start" className={danger}>Enregistrer un virement reçu</button>
+        </>
+      )}
+      {!incident && mode === "open" && (
+        <div data-testid="incident-open-form" className="rounded-xl bg-[#faf6f8] border border-[#eee2e5] px-3 py-3 space-y-2.5">
+          <label className="block text-[12px] text-[#54434c]">Motif<br />
+            <select value={reason} onChange={(e) => setReason(e.target.value)} data-testid="incident-reason" className={field}>
+              {reasons.map((r) => <option key={r} value={r}>{INCIDENT_REASONS[r]}</option>)}
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <label className="text-[12px] text-[#54434c]">Montant reçu (€)<br /><input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" data-testid="incident-amount" className={field + " w-32"} /></label>
+            <label className="text-[12px] text-[#54434c]">Date de réception<br /><input type="date" value={received} min={minDay} max={today} onChange={(e) => setReceived(e.target.value)} data-testid="incident-received" className={field} /></label>
+          </div>
+          <label className="block text-[12px] text-[#54434c]">{reason === "other" ? "Note interne (obligatoire)" : "Note interne (facultative)"}<br /><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} data-testid="incident-note" className={field + " w-full"} /></label>
+          <p className="text-[11px] text-[#8b737e]">Aucune facture n&apos;est créée. Tant que l&apos;incident est ouvert, la commande ne peut être ni annulée ni encaissée autrement.</p>
+          <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={submitOpen} data-testid="incident-open-submit" className={primary}>{busy ? "Enregistrement…" : "Enregistrer l'incident"}</button>{back}</div>
+        </div>
+      )}
+      {incident && (
+        <>
+          <p data-testid="incident-details" className="text-[13px] text-[#54434c] leading-5 mb-2">
+            Virement de <strong>{formatOrderPrice(incident.amount)}</strong> reçu le {formatParisDay(incident.received_on)} · {INCIDENT_REASONS[incident.reason] || incident.reason}
+            {incident.note && <span className="block text-[12px]">Note : {incident.note}</span>}
+            {incident.created_by && <span className="block text-[11px] text-[#8b737e]">Enregistré par {incident.created_by} le {formatDateTime(incident.created_at)}</span>}
+          </p>
+          {mode === null && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => open("confirm")} data-testid="incident-confirm-start" className={primary}>{order.status === "cancelled" ? "Réactiver et encaisser" : "Encaisser"}</button>
+              <button type="button" onClick={() => open("refund")} data-testid="incident-refund-start" className={danger}>Rembourser le virement</button>
+            </div>
+          )}
+          {mode === "confirm" && (
+            <div data-testid="incident-confirm-form" className="rounded-xl bg-[#faf6f8] border border-[#eee2e5] px-3 py-3 space-y-2.5">
+              <p className="text-[12px] text-[#54434c]">{order.status === "cancelled" ? "La commande sera réactivée avec une nouvelle réservation, puis encaissée avec le montant reçu. Si un bijou n'est plus disponible, rien n'est modifié : remboursez alors le virement." : "La commande sera encaissée avec le montant reçu, après vérification du stock. Si un bijou manque encore, rien n'est modifié."}</p>
+              <label className="flex items-start gap-2 text-[12px] text-[#54434c]"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-testid="incident-confirm-checked" className="mt-0.5 h-4 w-4 accent-[#8f6075]" /> Je confirme avoir vérifié que les bijoux de cette commande sont disponibles.</label>
+              <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || !checked} onClick={submitConfirm} data-testid="incident-confirm-submit" className={primary}>{busy ? "Enregistrement…" : "Confirmer l'encaissement"}</button>{back}</div>
+            </div>
+          )}
+          {mode === "refund" && (
+            <div data-testid="incident-refund-form" className="rounded-xl bg-[#faf6f8] border border-[#eee2e5] px-3 py-3 space-y-2.5">
+              <p className="rounded-lg bg-amber-50 text-amber-800 text-[12px] px-3 py-2">Le virement doit déjà avoir été remboursé depuis votre banque. Cette action ne rembourse rien automatiquement.</p>
+              <label className="text-[12px] text-[#54434c]">Date du remboursement<br /><input type="date" value={refundDate} min={incident.received_on} max={today} onChange={(e) => setRefundDate(e.target.value)} data-testid="incident-refund-date" className={field} /></label>
+              <label className="block text-[12px] text-[#54434c]">Motif (obligatoire)<br /><textarea value={refundReason} onChange={(e) => setRefundReason(e.target.value)} maxLength={500} rows={2} data-testid="incident-refund-reason" className="mt-1 w-full rounded-xl border border-[#eadfe4] bg-white px-3 py-2 text-[13px] outline-none focus:border-[#8f6075]" /></label>
+              <label className="flex items-start gap-2 text-[12px] text-[#54434c]"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} data-testid="incident-refund-checked" className="mt-0.5 h-4 w-4 accent-[#8f6075]" /> Je confirme que le virement a déjà été remboursé.</label>
+              <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || !checked} onClick={submitRefund} data-testid="incident-refund-submit" className={danger}>{busy ? "Enregistrement…" : "Enregistrer le remboursement"}</button>{back}</div>
+            </div>
+          )}
+        </>
+      )}
+      {error && <div role="alert" data-testid="incident-error" className="mt-2 rounded-xl bg-red-50 text-red-600 px-3 py-2 text-xs">{error}</div>}
+    </div>
+  );
+}
 function RelistPanel({ order, items, onDone }) {
   const [status, setStatus] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -839,6 +970,7 @@ const ORDER_SEGMENTS = [
 const STATUS_FILTER_LABELS = {
   all: "Toutes les commandes",
   alert: "Virements en alerte",
+  incident: "Incidents d'encaissement ouverts", // ZENORIA_MP3_5E
   waiting: "En attente de paiement",
   paid: "Payées, à expédier",
   shipped: "Expédiées",
@@ -998,7 +1130,7 @@ function OrderActionsHistory({ orders, historyByOrder, loading, onOpenOrder }) {
   );
 }
 
-export function AdminOrders() {
+export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEURS
   const [orders, setOrders] = useState([]);
   const [itemsByOrder, setItemsByOrder] = useState({});
   const [loading, setLoading] = useState(true);
@@ -1011,6 +1143,9 @@ export function AdminOrders() {
   const [invoiceErrorId, setInvoiceErrorId] = useState(null); // ZENORIA_INVOICE_STEP3B_V1
   const [invoiceErrorMsg, setInvoiceErrorMsg] = useState(""); // ZENORIA_INVOICE_STEP3B_V1
   const [adminNotice, setAdminNotice] = useState(""); // ZENORIA_ADMIN_TRANSFER_V1 : message de succes apres une action
+  const [incidents, setIncidents] = useState([]); // ZENORIA_MP3_5E
+  const [incidentsState, setIncidentsState] = useState("loading"); // ZENORIA_L6_ETAT_INCONNU : "loading" | "ok" | "error"
+  const [incidentsError, setIncidentsError] = useState(""); // ZENORIA_L6_ETAT_INCONNU
   useEffect(() => {
     if (!adminNotice) return undefined;
     const t = setTimeout(() => setAdminNotice(""), 8000);
@@ -1071,9 +1206,31 @@ export function AdminOrders() {
   }, [statusFilter]);
   const [view, setView] = useState("list"); // ZENORIA_ORDERS_6A_V1 : "list" (commandes) ou "history" (historique des actions)
 
+  // ZENORIA_L6_ETAT_INCONNU : lecture des incidents. Toute erreur (panne, droits, SQL absent) laisse l'etat
+  // « inconnu » : les actions sensibles restent bloquees, avec message et bouton Réessayer. Jamais de faux zero.
+  const loadIncidents = useCallback(async () => {
+    setIncidentsState("loading");
+    setIncidentsError("");
+    let result;
+    try {
+      result = incidentsLoadResult(await supabase.rpc("admin_payment_incidents", { p_status: null }), null);
+    } catch (e) {
+      result = incidentsLoadResult(null, e || new Error("network"));
+    }
+    if (result.state === "ok") {
+      setIncidents(result.list);
+      setIncidentsState("ok");
+    } else {
+      setIncidents([]);
+      setIncidentsError(result.message);
+      setIncidentsState("error");
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    setIncidentsState("loading"); // ZENORIA_L6_ETAT_INCONNU : actions bloquees pendant le chargement
     const [
       { data: ordersData, error: ordersErr },
       { data: itemsData, error: itemsErr },
@@ -1111,8 +1268,9 @@ export function AdminOrders() {
     }
         setProductsById(Object.fromEntries((productsData || []).map((p) => [p.id, p])));
     setGraceDays(parseBankTransfer(bankRes && !bankRes.error && bankRes.data ? bankRes.data.value : null).grace_days);
+    await loadIncidents(); // ZENORIA_MP3_5E // ZENORIA_L6_ETAT_INCONNU
     setLoading(false);
-  }, []);
+  }, [loadIncidents]);
 
   useEffect(() => {
     load();
@@ -1134,9 +1292,13 @@ export function AdminOrders() {
   }, [orders, includeTestData, dateFrom, dateTo]);
 
 
+  // ZENORIA_L6_COMPTEURS (E4) : commande gelee par un incident ouvert (etat des incidents connu uniquement ; inconnu -> rien n'est exclu).
+  const isFrozen = (o) => incidentsState === "ok" && Boolean(openIncidentFor(o.id, incidents));
   const q = query.trim().toLowerCase();
     const visible = filteredOrders.filter((o) => {
     if (!matchesStatus(o, statusFilter, graceDays)) return false; // ZENORIA_ORDERS_5B_V1
+    if (statusFilter === "alert" && isFrozen(o)) return false; // ZENORIA_L6_COMPTEURS (E4) : commande gelee = incident, pas alerte
+    if (statusFilter === "incident" && (incidentsState !== "ok" || !openIncidentFor(o.id, incidents))) return false; // ZENORIA_MP3_5E // ZENORIA_L6_ETAT_INCONNU
     if (!q) return true;
     const email = (o.guest_email || "").toLowerCase();
     const ref = String(o.id);
@@ -1165,7 +1327,7 @@ export function AdminOrders() {
 
     // ZENORIA_ORDERS_5B_V1 : alertes, parcours et chiffre d'affaires à la date d'encaissement
   const baseOrders = orders.filter((o) => includeTestData || !o.is_test);
-  const alertCount = baseOrders.filter((o) => matchesStatus(o, "alert", graceDays)).length;
+  const alertCount = baseOrders.filter((o) => matchesStatus(o, "alert", graceDays) && !isFrozen(o)).length; // ZENORIA_L6_COMPTEURS (E4)
   const segments = ORDER_SEGMENTS.map((s) => ({ ...s, count: filteredOrders.filter((o) => matchesStatus(o, s.key, graceDays)).length })); // ZENORIA_ORDERS_5B2_V1 : les 5 états sont toujours affichés, même à 0
   const cashed = baseOrders.filter((o) => ["paid", "shipped", "delivered"].includes(o.status) && o.paid_at);
   const revenueCashed = cashed
@@ -1210,6 +1372,12 @@ export function AdminOrders() {
       {error && (
         <div className="mb-5 rounded-xl bg-red-50 text-red-600 px-4 py-3 text-sm" role="alert">
           {error}
+        </div>
+      )}
+      {incidentsState === "error" && ( /* ZENORIA_L6_ETAT_INCONNU */
+        <div role="alert" data-testid="incidents-unknown-banner" className="mb-5 rounded-xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-sm flex flex-wrap items-center gap-3">
+          <span className="flex-1 min-w-[220px]"><strong>État des incidents d&apos;encaissement inconnu.</strong> {incidentsError} Par sécurité, les actions sur les virements en attente et sur les incidents sont bloquées.</span>
+          <button type="button" onClick={loadIncidents} data-testid="incidents-retry" className="rounded-full border border-red-300 text-red-700 hover:bg-red-100 text-xs font-medium px-4 h-9 transition">Réessayer</button>
         </div>
       )}
 
@@ -1375,7 +1543,14 @@ export function AdminOrders() {
             </tr>
           </thead>
           <tbody>
-            {!loading && !error && visible.length === 0 && (
+            {!loading && !error && statusFilter === "incident" && incidentsState !== "ok" && ( /* ZENORIA_L6_ETAT_INCONNU : jamais de fausse liste vide */
+              <tr>
+                <td colSpan={6} data-testid="incidents-filter-unknown" className="px-4 py-6 text-center text-red-700">
+                  {incidentsState === "loading" ? "Chargement des incidents d'encaissement…" : "Impossible d'afficher les incidents d'encaissement : leur état est inconnu. Utilisez « Réessayer » ci-dessus."}
+                </td>
+              </tr>
+            )}
+            {!loading && !error && visible.length === 0 && !(statusFilter === "incident" && incidentsState !== "ok") && (
               <tr>
                 <td colSpan={6} className="px-4 py-6 text-center text-[#8b737e]">
                   {q ? "Aucune commande ne correspond à cette recherche." : "Aucune commande pour le moment."}
@@ -1392,6 +1567,7 @@ export function AdminOrders() {
                   <td className="px-4 py-3 whitespace-nowrap text-[#54434c]">
                     {formatOrderReference(o)}
                     {o.is_test && <span className="ml-1.5 rounded-full bg-amber-50 text-amber-700 px-1.5 py-0.5 text-[10px] align-middle">TEST</span>}
+                      {openIncidentFor(o.id, incidents) && <span data-testid="orders-incident-badge" className="ml-1.5 rounded-full bg-red-600 text-white px-1.5 py-0.5 text-[10px] align-middle">Incident</span>} {/* ZENORIA_MP3_5E */}
                   </td>
                   <td className="px-4 py-3">
                     <span className="font-medium whitespace-nowrap">{o.guest_email || "Compte client"}</span>
@@ -1461,7 +1637,20 @@ export function AdminOrders() {
                           Compte à surveiller : {flaggedAccounts.get(o.user_id).count} annulations par la cliente sur les 30 derniers jours.
                         </div>
                       )}
-                      <TransferPanel order={o} history={statusHistoryByOrder[o.id]} graceDays={graceDays} onDone={(msg) => { setAdminNotice(msg); load(); }} />
+                      {incidentActionsBlocked(o, incidentsState) ? ( /* ZENORIA_L6_ETAT_INCONNU : etat des incidents inconnu -> actions sensibles bloquees */
+                        <>
+                          {o.status === "cancelled" && <TransferPanel order={o} history={statusHistoryByOrder[o.id]} graceDays={graceDays} onDone={(msg) => { setAdminNotice(msg); load(); }} />} {/* information d'annulation, sans action */}
+                          <div role="alert" data-testid="incident-actions-blocked" className="mb-4 rounded-xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-[13px]">
+                            {incidentsState === "loading" ? "Vérification des incidents d'encaissement en cours…" : <>Actions sur le virement bloquées : l&apos;état des incidents d&apos;encaissement est inconnu. {incidentsError}</>}
+                            {incidentsState === "error" && <button type="button" onClick={loadIncidents} data-testid="incident-actions-retry" className="ml-2 rounded-full border border-red-300 text-red-700 hover:bg-red-100 text-xs font-medium px-3 h-8 transition">Réessayer</button>}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          {!(openIncidentFor(o.id, incidents) && o.status === "pending_transfer") && <TransferPanel order={o} history={statusHistoryByOrder[o.id]} graceDays={graceDays} onDone={(msg) => { setAdminNotice(msg); load(); }} />} {/* ZENORIA_MP3_5E : actions normales masquees pendant un incident */}
+                          <IncidentPanel order={o} incident={openIncidentFor(o.id, incidents)} onDone={(msg) => { setAdminNotice(msg); load(); if (typeof onIncidentChanged === "function") onIncidentChanged(); }} /> {/* ZENORIA_MP3_5E */}
+                        </>
+                      )}
                       <RefundPanel order={o} onDone={(msg) => { setAdminNotice(msg); load(); }} /> {/* ZENORIA_ADMIN_REFUND_V1 */}
                       <RelistPanel order={o} items={itemsByOrder[o.id]} onDone={(msg) => { setAdminNotice(msg); load(); }} /> {/* ZENORIA_MP3_5C_PART2 */}
                       {/* ShippingPanel : transporteur, numéro de suivi, actions d'expédition */}

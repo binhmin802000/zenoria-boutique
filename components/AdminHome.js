@@ -38,8 +38,8 @@ function Figure({ value, label, testId }) {
 export default function AdminHome({ counters, onGo, onOpenStock }) { // ZENORIA_HOME_5D2_V1
   const c = counters;
   const loaded = c.loaded;
-  const goOrders = (filter) => {
-    setOrdersHandoff({ filter, includeTest: COUNT_TEST_DATA });
+  const goOrders = (filter, includeTest = COUNT_TEST_DATA) => {
+    setOrdersHandoff({ filter, includeTest });
     onGo("crm", "commandes");
   };
   const plural = (n, one, many) => n + " " + (n > 1 ? many : one);
@@ -54,6 +54,14 @@ export default function AdminHome({ counters, onGo, onOpenStock }) { // ZENORIA_
       sub: o.nextCancel ? "annulation la plus proche : " + formatAutoCancel(o.nextCancel) : "annulation automatique proche",
       tone: "red",
       onClick: () => goOrders("alert"),
+    },
+    { // ZENORIA_MP3_5E // ZENORIA_L6_COMPTEURS : etat inconnu affiche « ? » (jamais 0) ; tests exclus en mode Production (D2)
+      key: "incidents",
+      value: o.incidentsKnown ? o.incidents : "?",
+      label: "Incidents d'encaissement",
+      sub: o.incidentsKnown ? "virement reçu à encaisser ou à rembourser" : "état inconnu : cliquez sur « Actualiser »",
+      tone: "red",
+      onClick: () => goOrders("incident", o.incidentsIncludeTest),
     },
     {
       key: "waiting",

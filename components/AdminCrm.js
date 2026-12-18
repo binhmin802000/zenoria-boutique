@@ -8,12 +8,13 @@ import { orderStatusInfo, formatOrderPrice, formatOrderReference } from "@/lib/o
 import { parisDay, parisDayDiff, addDaysToParisDay } from "@/lib/dates"; // ZENORIA_ORDER_DATES_V1
 import { isRefundable, validateRefundForm, refundErrorMessage, refundableAmount, refundMinInstant, validateFullRefund } from "@/lib/refundActions"; // ZENORIA_MP3_5B // ZENORIA_ADMIN_REFUND_V1
 import { relistableLines, buildRelistItems, relistErrorMessage } from "@/lib/relistActions"; // ZENORIA_MP3_5C_PART2
-import { INCIDENT_REASONS, reasonsFor, canOpenIncident, parseIncidentAmount, validateIncidentForm, validateIncidentRefund, openIncidentFor, incidentErrorMessage, incidentsLoadResult, incidentActionsBlocked } from "@/lib/incidentActions"; // ZENORIA_MP3_5E // ZENORIA_L6_ETAT_INCONNU
+import { INCIDENT_REASONS, reasonsFor, canOpenIncident, parseIncidentAmount, validateIncidentForm, validateIncidentRefund, openIncidentFor, incidentErrorMessage, incidentsLoadResult, incidentActionsBlocked, readProductionMode } from "@/lib/incidentActions"; // ZENORIA_MP3_5E // ZENORIA_L6_ETAT_INCONNU
 // ZENORIA_FLAGGED_5E_V1 : signalement des comptes à 3 annulations par la cliente sur 30 jours
 import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
 // ZENORIA_HOME_5D_V1 : l'Accueil ouvre cet écran avec un filtre déjà choisi
-import { peekOrdersHandoff, clearOrdersHandoff } from "@/lib/adminCounters";
+import { peekOrdersHandoff, clearOrdersHandoff, crmIncludeTestFromMode } from "@/lib/adminCounters"; // ZENORIA_M1C_CASE_TEST
+import { fetchAllRows, crmLoadFailure } from "@/lib/fetchAllRows"; // ZENORIA_M1A_PAGINATION
 import { accountDisplayName, accountAccessState, activeSessionsLabel, resetAvailability, authActionLabel, authActionStatusView, authActionErrorLabel } from "@/lib/accountSecurityView"; // ZENORIA_ACCOUNT_SECURITY_READ_V1 · ZENORIA_ACCOUNT_SECURITY_HISTORY_3B_V1
 
 // ZENORIA_INVOICE_STEP3B_V1 : télécharge la facture PDF d'une commande depuis l'admin (même route que l'espace cliente ;
@@ -1185,6 +1186,13 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
     const h = peekOrdersHandoff(); // ZENORIA_HOME_5D_V1
     return Boolean(h && h.includeTest);
   });
+  // ZENORIA_M1C_CASE_TEST : ouvert depuis le menu (sans choix venu de l'Accueil), la case TEST suit le mode Production,
+  // comme les compteurs ; un choix venu de l'Accueil ou un clic sur la case n'est plus jamais ecrase par une actualisation.
+  const testFollowsModeRef = useRef(null);
+  if (testFollowsModeRef.current === null) {
+    const h = peekOrdersHandoff();
+    testFollowsModeRef.current = !(h && typeof h.includeTest === "boolean");
+  }
     const [graceDays, setGraceDays] = useState(DEFAULT_BANK_TRANSFER.grace_days);
   useEffect(() => {
     clearOrdersHandoff(); // ZENORIA_HOME_5D_V1 : le filtre venu de l'Accueil n'est utilisé qu'à l'ouverture
@@ -1237,20 +1245,28 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
       { data: historyData, error: historyErr },
             { data: productsData },
       bankRes,
+      modeRes,
     ] = await Promise.all([
-      supabase.from("orders").select("*").order("created_at", { ascending: false }),
-      supabase.from("order_items").select("*"),
-      supabase.from("order_status_history").select("*").order("changed_at", { ascending: true }),
+      // ZENORIA_M1A_PAGINATION : lecture complete page par page (au-dela du plafond de 1 000 lignes de Supabase), tri stable sur id
+      fetchAllRows(() => supabase.from("orders").select("*").order("created_at", { ascending: false }).order("id", { ascending: false })),
+      fetchAllRows(() => supabase.from("order_items").select("*").order("id", { ascending: true })),
+      fetchAllRows(() => supabase.from("order_status_history").select("*").order("changed_at", { ascending: true }).order("id", { ascending: true })),
             supabase.from("products").select("id, photos, slug, color, stone"),
       supabase.from("site_settings").select("value").eq("key", BANK_TRANSFER_KEY).maybeSingle(),
+      supabase.from("site_settings").select("value").eq("key", "production_mode").maybeSingle(), // ZENORIA_M1C_CASE_TEST
     ]);
-    if (ordersErr) {
-      setError("Impossible de charger les commandes : " + ordersErr.message);
+    if (testFollowsModeRef.current) setIncludeTestData(crmIncludeTestFromMode(modeRes && !modeRes.error ? readProductionMode(modeRes.data) : null)); // ZENORIA_M1C_CASE_TEST
+    // ZENORIA_M1A_PAGINATION : une lecture incomplete (commandes, articles ou historique) n'affiche jamais de liste partielle
+    const loadFailure = crmLoadFailure({ ordersErr, itemsErr, historyErr });
+    if (loadFailure) {
+      setError(loadFailure);
       setOrders([]);
+      setItemsByOrder({});
+      setStatusHistoryByOrder({});
     } else {
       setOrders(ordersData || []);
     }
-    if (!itemsErr) {
+    if (!loadFailure) {
       const grouped = {};
       (itemsData || []).forEach((it) => {
         if (!grouped[it.order_id]) grouped[it.order_id] = [];
@@ -1258,7 +1274,7 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
       });
       setItemsByOrder(grouped);
     }
-    if (!historyErr) {
+    if (!loadFailure) {
       const groupedHistory = {};
       (historyData || []).forEach((h) => {
         if (!groupedHistory[h.order_id]) groupedHistory[h.order_id] = [];
@@ -1426,7 +1442,7 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
             <div className="font-serif text-4xl text-[#8f6075] mt-1 leading-tight" data-testid="orders-revenue-total">{loading ? "—" : formatOrderPrice(revenueCashed)}</div>
             <div className="text-[11px] text-[#8b737e] mt-0.5">{dateFrom || dateTo ? "Sur la période choisie" : "Depuis l'ouverture"}</div>
             <label className="mt-3 inline-flex items-center gap-2 text-sm text-[#54434c]" title="Afficher aussi les données de test">
-              <input type="checkbox" checked={includeTestData} onChange={(e) => setIncludeTestData(e.target.checked)} data-testid="orders-include-test" aria-label="Afficher aussi les données de test" className="h-4 w-4" />
+              <input type="checkbox" checked={includeTestData} onChange={(e) => { testFollowsModeRef.current = false; setIncludeTestData(e.target.checked); }} data-testid="orders-include-test" aria-label="Afficher aussi les données de test" className="h-4 w-4" />
               TEST
             </label>
           </div>

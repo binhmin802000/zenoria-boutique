@@ -34,6 +34,7 @@ import AdminConfig from "@/components/AdminConfig";
 import { ToggleRight } from "lucide-react";
 import StatCards from "@/components/StatCards"; // ZENORIA_BANNERS_5F1_V1
 import { useAdminCounters, stockFilterMatches, STOCK_FILTER_LABELS } from "@/lib/adminCounters"; // ZENORIA_HOME_5D2_V1
+import { fetchAllRows } from "@/lib/fetchAllRows"; // ZENORIA_M1A_PAGINATION
 import { ADMIN_NAV, DEFAULT_NAV, parseAdminHash, buildAdminHash, isAuthCallbackHash, technicalAlertLevel } from "@/lib/adminNav";
 import { worstLevel } from "@/lib/quota";
 
@@ -412,10 +413,14 @@ export default function AdminPage() {
   const loadPieceHolds = async () => {
     supabase.rpc("admin_relist_pending").then((res) => setRelistPending(res && !res.error ? pendingByProduct(res.data) : new Map())); // ZENORIA_MP3_5C_PART2 : signal des bijoux normaux
     try {
-      const { data: holds, error: holdsErr } = await supabase
-        .from("product_holds")
-        .select("product_id, order_id, status, expires_at")
-        .in("status", ["active", "consumed"]);
+      // ZENORIA_M1A_PAGINATION : toutes les reservations, page par page, tri stable sur id
+      const { data: holds, error: holdsErr } = await fetchAllRows(() =>
+        supabase
+          .from("product_holds")
+          .select("id, product_id, order_id, status, expires_at")
+          .in("status", ["active", "consumed"])
+          .order("id", { ascending: true })
+      );
       if (holdsErr || !holds) {
         setPieceHolds([]);
         setHoldOrders({});

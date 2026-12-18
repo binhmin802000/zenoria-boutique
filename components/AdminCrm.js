@@ -14,6 +14,7 @@ import { useFlaggedAccounts } from "@/lib/flaggedAccounts";
 import FlaggedBadge from "@/components/FlaggedBadge";
 // ZENORIA_HOME_5D_V1 : l'Accueil ouvre cet écran avec un filtre déjà choisi
 import { peekOrdersHandoff, clearOrdersHandoff } from "@/lib/adminCounters";
+import { fetchAllRows, crmLoadFailure } from "@/lib/fetchAllRows"; // ZENORIA_M1A_PAGINATION
 import { accountDisplayName, accountAccessState, activeSessionsLabel, resetAvailability, authActionLabel, authActionStatusView, authActionErrorLabel } from "@/lib/accountSecurityView"; // ZENORIA_ACCOUNT_SECURITY_READ_V1 · ZENORIA_ACCOUNT_SECURITY_HISTORY_3B_V1
 
 // ZENORIA_INVOICE_STEP3B_V1 : télécharge la facture PDF d'une commande depuis l'admin (même route que l'espace cliente ;
@@ -1238,19 +1239,24 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
             { data: productsData },
       bankRes,
     ] = await Promise.all([
-      supabase.from("orders").select("*").order("created_at", { ascending: false }),
-      supabase.from("order_items").select("*"),
-      supabase.from("order_status_history").select("*").order("changed_at", { ascending: true }),
+      // ZENORIA_M1A_PAGINATION : lecture complete page par page (au-dela du plafond de 1 000 lignes de Supabase), tri stable sur id
+      fetchAllRows(() => supabase.from("orders").select("*").order("created_at", { ascending: false }).order("id", { ascending: false })),
+      fetchAllRows(() => supabase.from("order_items").select("*").order("id", { ascending: true })),
+      fetchAllRows(() => supabase.from("order_status_history").select("*").order("changed_at", { ascending: true }).order("id", { ascending: true })),
             supabase.from("products").select("id, photos, slug, color, stone"),
       supabase.from("site_settings").select("value").eq("key", BANK_TRANSFER_KEY).maybeSingle(),
     ]);
-    if (ordersErr) {
-      setError("Impossible de charger les commandes : " + ordersErr.message);
+    // ZENORIA_M1A_PAGINATION : une lecture incomplete (commandes, articles ou historique) n'affiche jamais de liste partielle
+    const loadFailure = crmLoadFailure({ ordersErr, itemsErr, historyErr });
+    if (loadFailure) {
+      setError(loadFailure);
       setOrders([]);
+      setItemsByOrder({});
+      setStatusHistoryByOrder({});
     } else {
       setOrders(ordersData || []);
     }
-    if (!itemsErr) {
+    if (!loadFailure) {
       const grouped = {};
       (itemsData || []).forEach((it) => {
         if (!grouped[it.order_id]) grouped[it.order_id] = [];
@@ -1258,7 +1264,7 @@ export function AdminOrders({ onIncidentChanged } = {}) { // ZENORIA_L6_COMPTEUR
       });
       setItemsByOrder(grouped);
     }
-    if (!historyErr) {
+    if (!loadFailure) {
       const groupedHistory = {};
       (historyData || []).forEach((h) => {
         if (!groupedHistory[h.order_id]) groupedHistory[h.order_id] = [];

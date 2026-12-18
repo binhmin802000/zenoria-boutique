@@ -180,7 +180,7 @@ async function runCounters({ mode, incidents, orders, reviews = [] }) {
     if (table === "site_settings") return { data: { value: { grace_days: 2 } }, error: null };
     return { data: [], error: null };
   };
-  const from = (table) => { const f = {}; const b = { select: () => b, eq: (k, v) => { f[k] = v; return b; }, in: () => b, order: () => b,
+  const from = (table) => { const f = {}; const b = { select: () => b, eq: (k, v) => { f[k] = v; return b; }, in: () => b, gte: () => b, order: () => b, // ZENORIA_M1B_COMPTEURS_CIBLES : gte
     range: async (lo, hi) => { const r = answer(table, f); return r.error || !Array.isArray(r.data) ? r : { data: r.data.slice(lo, hi + 1), error: null }; }, // ZENORIA_M1A_PAGINATION
     maybeSingle: async () => answer(table, f), then: (ok, ko) => Promise.resolve(answer(table, f)).then(ok, ko) }; return b; };
   const supabase = { from, rpc: async (fn, args) => { assert.equal(fn, "admin_payment_incidents"); assert.deepEqual(args, { p_status: "open" }); if (incidents instanceof Error) throw incidents; return incidents; } };
